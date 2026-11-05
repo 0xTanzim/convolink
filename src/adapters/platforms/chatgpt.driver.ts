@@ -62,7 +62,7 @@ export class ChatGPTDriver implements PlatformPort {
       /* authCheck */
       /* convolink:selectors {"composer": "#prompt-textarea, [contenteditable='true']"} */
       const login = document.querySelector('[data-testid="login-button"], a[href*="/auth/login"], button[data-testid*="login"]');
-      const composer = document.querySelector('#prompt-textarea, [contenteditable="true"]');
+      const composer = document.querySelector('#prompt-textarea');
       return Boolean(login && !composer);
     })()`).catch(() => false);
     if (isLoginWall === true) throw new AuthChallengeError("login_required", this.getBaseUrl());

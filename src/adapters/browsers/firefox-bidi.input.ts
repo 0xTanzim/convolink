@@ -114,12 +114,34 @@ export async function dispatchBidiPaste(
       return { ok: true, length: el.value?.length ?? 0 };
     }
 
-    document.execCommand('selectAll', false, null);
-    const success = document.execCommand('insertText', false, ${JSON.stringify(text)});
+    try {
+      const ev = new InputEvent('beforeinput', { inputType: 'insertText', data: ${JSON.stringify(text)}, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      document.execCommand('delete', false, null);
+      document.execCommand('insertText', false, ${JSON.stringify(text)});
+    } catch {}
+
+    let len = ((el.innerText || el.textContent) || '').trim().length;
+    if (len === 0 && (el.isContentEditable || el.getAttribute('contenteditable') === 'true')) {
+      try {
+        const p = document.createElement('p');
+        p.textContent = ${JSON.stringify(text)};
+        el.innerHTML = '';
+        el.appendChild(p);
+      } catch {}
+    }
+
     el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
-    const len = ((el.innerText || el.textContent) || '').trim().length;
-    return { ok: Boolean(success || len > 0), length: len };
+    len = ((el.innerText || el.textContent) || '').trim().length;
+    return { ok: Boolean(len > 0), length: len };
   })()`;
   const rawResult = await evaluate(expr);
   const result: { ok: boolean; length: number } =

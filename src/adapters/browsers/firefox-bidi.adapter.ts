@@ -144,7 +144,7 @@ export class FirefoxBidiAdapter implements BrowserPort {
     await this.click(handle, selector);
     const pause = getHandTransitionPause();
     if (pause > 0) await new Promise((r) => setTimeout(r, pause));
-    await dispatchBidiPaste((m, p) => this.send(m, p), handle.targetId, text, (expr) => this.evaluate(handle, expr));
+    await dispatchBidiPaste((m, p) => this.send(m, p), handle.targetId, text, (expr) => this.evaluate(handle, expr), selector);
   }
 
   public async click(handle: SessionHandle, selector: string): Promise<void> {
