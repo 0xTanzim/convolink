@@ -56,6 +56,63 @@ function isHarness(value: string): value is SkillHarness {
   return value in SKILL_TARGETS;
 }
 
+function installOneHarness(
+  harnessName: SkillHarness,
+  root: string,
+  source: string,
+  force: boolean,
+  withHooks: boolean,
+): number {
+  const destination = path.join(root, SKILL_TARGETS[harnessName]);
+  if (fs.existsSync(destination) && !force) {
+    console.error(`Refusing to overwrite ${destination}. Re-run with --force once you have checked your edits.`);
+    return EXIT_NEEDS_FORCE;
+  }
+
+  const content = destination.endsWith(".mdc")
+    ? `---\ndescription: ConvoLink v2 browser-native AI mentor CLI (convo discuss, convo context, convo compare)\nalwaysApply: false\n---\n\n${source}`
+    : source;
+
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.writeFileSync(destination, content, "utf-8");
+
+  if (destination.endsWith("SKILL.md")) {
+    try {
+      const skillPath = resolveSkillSourcePath();
+      const srcRefDir = path.join(path.dirname(skillPath), "references");
+      if (fs.existsSync(srcRefDir)) {
+        fs.cpSync(srcRefDir, path.join(path.dirname(destination), "references"), { recursive: true, force: true });
+      }
+      if (withHooks) {
+        installHooksForHarness(harnessName, root, path.join(path.dirname(skillPath), "harnesses"));
+      }
+    } catch {
+      // Non-fatal if references/harnesses are omitted in custom test doubles
+    }
+  }
+  console.log(`✅ Installed the ConvoLink skill for ${harnessName}: ${destination}`);
+  return 0;
+}
+
+function installHooksForHarness(harnessName: SkillHarness, root: string, harnessDir: string): void {
+  if (harnessName === "opencode" && fs.existsSync(path.join(harnessDir, "opencode-plugin.ts"))) {
+    const dest = path.join(root, ".opencode/plugins/convolink.ts");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(harnessDir, "opencode-plugin.ts"), dest);
+  } else if (harnessName === "claude" && fs.existsSync(path.join(harnessDir, "claude-hooks.json"))) {
+    const dest = path.join(root, ".claude/hooks/convolink.json");
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(path.join(harnessDir, "claude-hooks.json"), dest);
+  } else if ((harnessName === "codex" || harnessName === "antigravity") && fs.existsSync(path.join(harnessDir, "agents-snippet.md"))) {
+    const agentsFile = path.join(root, "AGENTS.md");
+    const snippet = fs.readFileSync(path.join(harnessDir, "agents-snippet.md"), "utf-8");
+    const existing = fs.existsSync(agentsFile) ? fs.readFileSync(agentsFile, "utf-8") : "";
+    if (!existing.includes("convolink:mentor-protocol:v2")) {
+      fs.writeFileSync(agentsFile, `${existing}${existing && !existing.endsWith("\n") ? "\n\n" : ""}${snippet}`, "utf-8");
+    }
+  }
+}
+
 export async function handleSkill(args: string[], deps: SkillInstallDeps = {}): Promise<number> {
   const sub = args[0] ?? "list";
 
@@ -64,7 +121,7 @@ export async function handleSkill(args: string[], deps: SkillInstallDeps = {}): 
     for (const [harness, target] of Object.entries(SKILL_TARGETS)) {
       console.log(`  ${harness.padEnd(12)} ${target}`);
     }
-    console.log("\n  convo skill install --harness <name> [--dir <project>] [--force]\n");
+    console.log("\n  convo skill install --harness <name|all> [--dir <project>] [--with-hooks] [--force]\n");
     return 0;
   }
 
@@ -74,37 +131,24 @@ export async function handleSkill(args: string[], deps: SkillInstallDeps = {}): 
   }
 
   const harnessName = valueOf(args, "--harness") ?? valueOf(args, "-h");
+  const root = path.resolve(valueOf(args, "--dir") ?? process.cwd());
+  const force = args.includes("--force");
+  const withHooks = args.includes("--with-hooks");
+
+  if (harnessName === "all") {
+    const source = (deps.readSource ?? readBundledSkill)();
+    for (const key of Object.keys(SKILL_TARGETS) as SkillHarness[]) {
+      const code = installOneHarness(key, root, source, force, withHooks);
+      if (code !== 0) return code;
+    }
+    return 0;
+  }
+
   if (!harnessName || !isHarness(harnessName)) {
-    console.error(`Unknown harness: ${harnessName ?? "(none)"}. Known: ${Object.keys(SKILL_TARGETS).join(", ")}`);
+    console.error(`Unknown harness: ${harnessName ?? "(none)"}. Known: all, ${Object.keys(SKILL_TARGETS).join(", ")}`);
     return EXIT_CONFIG;
   }
 
-  const root = path.resolve(valueOf(args, "--dir") ?? process.cwd());
-  const destination = path.join(root, SKILL_TARGETS[harnessName]);
-  const force = args.includes("--force");
-
-  if (fs.existsSync(destination) && !force) {
-    console.error(`Refusing to overwrite ${destination}. Re-run with --force once you have checked your edits.`);
-    return EXIT_NEEDS_FORCE;
-  }
-
   const source = (deps.readSource ?? readBundledSkill)();
-  fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.writeFileSync(destination, source, "utf-8");
-
-  if (destination.endsWith("SKILL.md")) {
-    try {
-      const skillPath = resolveSkillSourcePath();
-      const srcRefDir = path.join(path.dirname(skillPath), "references");
-      const destRefDir = path.join(path.dirname(destination), "references");
-      if (fs.existsSync(srcRefDir)) {
-        fs.cpSync(srcRefDir, destRefDir, { recursive: true, force: true });
-      }
-    } catch {
-      // Non-fatal if references are omitted in custom test doubles
-    }
-  }
-
-  console.log(`✅ Installed the ConvoLink skill for ${harnessName}: ${destination}`);
-  return 0;
+  return installOneHarness(harnessName, root, source, force, withHooks);
 }

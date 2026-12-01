@@ -200,14 +200,57 @@ export function readThreadOp(selectors: PlatformSelectors, lastN: number) {
     return "assistant";
   };
   const stripLabel = (text: string): string => text.replace(/^(You said:|ChatGPT said:|You:|Assistant:)\s*/i, "");
+  const cleanAnswerNode = (node: Element, isUser: boolean): HTMLElement => {
+    const rootClone = node.cloneNode(true) as HTMLElement;
+    if (isUser) return rootClone;
+    if (selectors.thinking) {
+      rootClone.querySelectorAll(selectors.thinking).forEach((el) => el.remove());
+    }
+    const md = rootClone.querySelector(
+      ".ds-assistant-message-main-content, .standard-markdown, .markdown, [data-markdown-text-style='assistant-message'], [class*='markdown']",
+    ) as HTMLElement | null;
+    const target = md ?? rootClone;
+    target.querySelectorAll("style, script, noscript, .sr-only, .md-code-block-banner-wrap, .code-block-header").forEach((el) => el.remove());
+    return target;
+  };
+  const citationsOf = (root: Element) => {
+    const seen = new Set<string>();
+    const out: Array<{ index: number; title?: string; url: string; domain: string }> = [];
+    for (const a of Array.from(root.querySelectorAll('a[href^="http"]')) as HTMLAnchorElement[]) {
+      let url = a.href;
+      try {
+        const parsed = new URL(url);
+        if (parsed.hostname.includes("google.com") || parsed.hostname.includes("vertexaisearch.cloud.google.com")) {
+          const inner = parsed.searchParams.get("q") || parsed.searchParams.get("url");
+          if (inner && /^https?:\/\//i.test(inner)) url = inner;
+        }
+        const cleaned = new URL(url);
+        for (const key of Array.from(cleaned.searchParams.keys())) {
+          if (key.startsWith("utm_") || key.endsWith("_page") || key === "fbclid" || key === "gclid") {
+            cleaned.searchParams.delete(key);
+          }
+        }
+        url = cleaned.toString();
+      } catch {}
+      if (seen.has(url)) continue;
+      seen.add(url);
+      let domain = "";
+      try { domain = new URL(url).hostname.replace(/^www\./, ""); } catch {}
+      const title = (a.innerText || a.getAttribute("aria-label") || "").trim();
+      out.push({ index: out.length + 1, ...(title ? { title } : {}), url, domain });
+    }
+    return out;
+  };
   const turns = nodes.map((node, index) => {
     const role = roleOf(node);
-    const text = stripLabel(((node as HTMLElement).innerText || "").trim());
+    const bodyEl = cleanAnswerNode(node, role === "user");
+    const text = stripLabel((bodyEl.innerText || "").replace(/[\uE000-\uF8FF]/g, "").trim());
     return {
       turnIndex: index,
       role,
       markdownContent: text,
-      codeBlocks: role === "user" ? [] : codeBlocksOf(node),
+      codeBlocks: role === "user" ? [] : codeBlocksOf(bodyEl),
+      citations: role === "user" ? [] : citationsOf(bodyEl),
       contentHash: String(text.length),
     };
   });
@@ -253,19 +296,23 @@ export function statusOp(selectors: PlatformSelectors, beforeTurnCount: number) 
   const assistantNode = roleAttr
     ? (([...nodes].reverse().find((n) => roleOf(n) === "assistant") as unknown) as HTMLElement | undefined) ?? null
     : last
-      ? ((last.querySelector(selectors.assistant) ?? last) as HTMLElement)
+      ? ((Array.from(last.querySelectorAll(selectors.assistant)).find(
+          (el) => !selectors.thinking || !el.closest(selectors.thinking),
+        ) ?? last) as HTMLElement)
       : null;
   const answerTextOf = (node: HTMLElement): string => {
     // Icon fonts and screen-reader labels are part of innerText; neither is
-    // part of the answer. Prefer the markdown body when the platform has one.
-    // DeepSeek renders its reasoning in `.ds-markdown` before the answer, so
-    // the answer container must win or the reasoning is returned as the answer.
-    const body = node.querySelector(
-      ".ds-assistant-message-main-content, .standard-markdown, .markdown, [class*='markdown']",
+    // part of the answer. Remove reasoning containers before picking `.ds-markdown`
+    // because DeepSeek mounts thinking traces inside a `.ds-markdown` node too.
+    const rootClone = node.cloneNode(true) as HTMLElement;
+    if (selectors.thinking) {
+      rootClone.querySelectorAll(selectors.thinking).forEach((el) => el.remove());
+    }
+    const body = rootClone.querySelector(
+      ".ds-assistant-message-main-content, .standard-markdown, .markdown, [data-markdown-text-style='assistant-message'], [class*='markdown']",
     ) as HTMLElement | null;
-    const source = body ?? node;
-    const clone = source.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll(".sr-only").forEach((el) => el.remove());
+    const clone = body ?? rootClone;
+    clone.querySelectorAll("style, script, noscript, .sr-only").forEach((el) => el.remove());
     const text = (clone.innerText || "")
       .replace(/[\uE000-\uF8FF]/g, "")
       .replace(/\bjust now\b\s*$/i, "")

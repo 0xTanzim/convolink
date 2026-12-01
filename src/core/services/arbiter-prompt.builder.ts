@@ -1,9 +1,12 @@
 import type { ModelExecutionResult } from "./comparison.types.js";
 
+export type ArbiterMode = "architecture" | "research" | "critique" | "review";
+
 export interface BuildArbiterPromptParams {
   readonly originalPrompt: string;
   readonly candidateResults: readonly ModelExecutionResult[];
   readonly anonymize?: boolean;
+  readonly mode?: ArbiterMode;
 }
 
 export class ArbiterPromptBuilder {
@@ -42,22 +45,14 @@ export class ArbiterPromptBuilder {
       );
     });
 
+    const modeLabel = params.mode ?? "critique";
     sections.push(
-      "## Arbitration Mandate",
-      "Perform a rigorous multi-perspective review and consensus synthesis:",
-      params.anonymize
-        ? "1. **Crux-of-Disagreement Extraction:** Identify exactly where candidates disagree in architecture, concurrency, or algorithmic invariants."
-        : "1. **Discrepancy & Bug Audit:** Spot logic errors, race conditions, edge-case oversights, or hallucinations across all candidates.",
-      params.anonymize
-        ? "2. **Discrepancy & Bug Audit:** Spot logic errors, race conditions, edge-case oversights, or hallucinations across all candidates."
-        : "2. **Trade-Off Matrix:** Compare asymptotic performance, memory overhead, API ergonomics, and maintainability.",
-      params.anonymize
-        ? "3. **Trade-Off Matrix:** Compare asymptotic performance, memory overhead, API ergonomics, and maintainability."
-        : "3. **Synthesized Production Solution:** Deliver the definitive unified code incorporating the strongest elements while correcting flaws.",
-      params.anonymize
-        ? "4. **Synthesized Production Solution:** Deliver the definitive unified code incorporating the strongest elements while correcting flaws."
-        : "Provide clear production-ready code with complete type safety and defensive guards.",
-      "Provide clear production-ready code with complete type safety and defensive guards.",
+      `## Arbitration Mandate (Mode: ${modeLabel})`,
+      "Perform a rigorous multi-perspective synthesis for the local coding agent:",
+      "1. **Consensus Claims:** Summarize findings and design choices agreed across models (preserve clickable source URLs).",
+      "2. **Asymmetric 1-of-N Insights:** Highlight critical risks, edge cases, or primary citations caught by only one model.",
+      "3. **Discrepancy & Hallucination Audit:** Flag conflicting assumptions, race conditions, unsupported claims, or stale API/version drift.",
+      "4. **Actionable Plan for Local Agent:** Provide concrete verification steps, invariants, and small targeted `// filepath:` patch hints (do NOT dump whole files).",
     );
 
     return sections.join("\n");

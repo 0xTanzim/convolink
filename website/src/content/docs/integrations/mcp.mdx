@@ -1,30 +1,15 @@
 ---
 title: MCP integration
-description: Connect an MCP-compatible coding agent to ConvoLink's browser, conversation, and setup tools.
+description: Connect an MCP-compatible coding agent to ConvoLink's lean 3-tool MCP server and workspace context resources.
 ---
 
-import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-ConvoLink runs as a local [Model Context Protocol](https://modelcontextprotocol.io/) server over `stdio`. An MCP client can use the same browser-backed workflows as the CLI: ask a web AI, compare model answers, inspect tabs, search saved conversations, and configure a workspace.
+ConvoLink runs as a local [Model Context Protocol](https://modelcontextprotocol.io/) server over `stdio` (`2025-11-25` & `2026-07-28` `server/discover` compatible). Terminal coding agents with shell access should prefer `convo discuss` + `SKILL.md`; use MCP for non-shell clients or IDE integrations.
 
 ## Register the server
 
-Use the configuration format supported by your MCP client. These examples show the server entry; follow the client's instructions for where to save it.
-
 <Tabs>
-  <TabItem label="Without global install">
-    ```json
-    {
-      "mcpServers": {
-        "convolink": {
-          "command": "bunx",
-          "args": ["-y", "convolink@latest", "mcp"]
-        }
-      }
-    }
-    ```
-    This requires Bun 1.4 or newer. If using npm, set `command` to `npx` and use `[-y, convolink@latest, mcp]` as the arguments.
-  </TabItem>
   <TabItem label="After global install">
     ```json
     {
@@ -36,75 +21,34 @@ Use the configuration format supported by your MCP client. These examples show t
       }
     }
     ```
-    Install with `bun add -g convolink`, then restart or reload the MCP client so it starts the server.
+    Install with `bun add -g convolink`, then reload your MCP client.
+  </TabItem>
+  <TabItem label="Without global install">
+    ```json
+    {
+      "mcpServers": {
+        "convolink": {
+          "command": "bunx",
+          "args": ["-y", "convolink@latest", "mcp"]
+        }
+      }
+    }
+    ```
   </TabItem>
 </Tabs>
 
-If the MCP client starts the server from a directory other than your project, configure the project root with the `CONVOLINK_WORKSPACE` environment variable or pass `workspaceRoot` to a tool that accepts it. See [client-specific setup](/convolink/integrations/ai-harnesses/).
+## Lean 3-Tool Surface (with `outputSchema`)
 
-## First session: onboard before browser work
+| Tool | Purpose | Annotations |
+|---|---|---|
+| `convo_ask` | Validate, debug, or query a live browser AI tab and update `.convo/CONTEXT.md` | `openWorldHint: true` |
+| `convo_compare` | Query multiple browser AI models in parallel + optional Stage 2 consensus arbiter | `openWorldHint: true` |
+| `convo_context` | Read-only lookup: `context`, `tabs`, `search`, `export`, `status` | `readOnlyHint: true` |
 
-Call `convo_onboard` when the agent first uses ConvoLink in a session. It reports readiness and the next required action. The action may be a command for the agent, a tool call, or an instruction that requires the person using the browser.
+## MCP Resources (`resources/list` & `resources/read`)
 
-```text
-MCP client -> convo_onboard -> follow nextAction -> convo_onboard until ready
-```
+- `convo://context/compact` (`text/markdown`) — `<200`-token workspace invariants & active mentor thread pointer
+- `convo://context/full` (`text/markdown`) — Full `.convo/CONTEXT.md` brief
+- `convo://session` (`application/json`) — `.convo/session.json` metadata
 
-Use `convo_status` to inspect the resolved browser, transport, and endpoint. Use `convo_setup` or `convo_profile` to change workspace configuration. `convo_doctor` checks the connection and browser readiness.
-
-<Aside type="note" title="The browser profile is a user choice">
-  ConvoLink can report available profiles and explain the next step. The person using the browser chooses which signed-in profile the project should use.
-</Aside>
-
-## Available tools
-
-The server exposes 11 task-oriented tools. The MCP client's `tools/list` response is the source of truth for each current input and output schema.
-
-| Tool | Purpose |
-| :--- | :--- |
-| `convo_onboard` | Check readiness and return one next step. Call first in a new session. |
-| `convo_status` | Read the resolved browser, profile, transport, and endpoint. |
-| `convo_setup` | Configure the workspace browser, profile, and transport. |
-| `convo_doctor` | Diagnose browser connectivity and available AI tabs. |
-| `convo_ask` | Send a prompt to one browser AI and wait for its response. |
-| `convo_compare` | Ask multiple models in parallel and optionally synthesize their answers. |
-| `convo_list_tabs` | Inspect available browser tabs. |
-| `convo_tab` | Open or manage a ConvoLink tab. |
-| `convo_profile` | List browser profiles or select one for this workspace. |
-| `convo_search` | Search the local conversation history. |
-| `convo_thread` | Export, resume, or inspect a saved conversation thread. |
-
-## Ask one model
-
-`convo_ask` can attach to an available tab or open a tab for the selected platform. Save the returned `tabId` and pass it as `targetId` to continue the same conversation. A `threadUrl` can be used to resume a known web conversation.
-
-```json
-{
-  "prompt": "Review this migration plan for rollback gaps.",
-  "platform": "claude",
-  "workspaceRoot": "/path/to/project"
-}
-```
-
-To write generated code to the workspace, set `writeFiles: true` and include `// filepath: relative/path` markers in the model's answer. Set `outDir` if you want a destination other than the default artifact directory.
-
-## Compare model answers
-
-Use `convo_compare` when independent answers are useful. Set `platforms` to the models you want and `arbitrate: true` to request a synthesis after they respond.
-
-```json
-{
-  "prompt": "Compare the migration strategies and identify the safest rollout.",
-  "platforms": ["chatgpt", "claude", "deepseek"],
-  "arbitrate": true,
-  "arbiter": "claude"
-}
-```
-
-## Follow-up work
-
-- [AI harness configuration](/convolink/integrations/ai-harnesses/) — setup notes for supported coding agents.
-- [Quickstart](/convolink/getting-started/quickstart/) — install and connect a browser.
-- [Browser connections](/convolink/getting-started/browser-connection/) — understand Extension, BiDi, and CDP.
-- [CLI reference](/convolink/commands/overview/) — equivalent terminal commands.
-- [Agent onboarding contract](/convolink/agents/bootstrap/) — detailed `nextAction` workflow for agents.
+All tools return `structuredContent` matching their JSON Schema 2020-12 `outputSchema` and stream `notifications/progress` when `_meta.progressToken` is provided.

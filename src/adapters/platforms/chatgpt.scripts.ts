@@ -114,11 +114,18 @@ export function getChatGPTReadThreadExpr(lastN: number): string {
       const role = __roleOf(node);
       const text = __textOf(node);
       if (!text) continue;
+      const citations = role === 'user' ? [] : Array.from(node.querySelectorAll('a[href^="http"]')).map((a, idx) => {
+        let domain = '';
+        try { domain = new URL(a.href).hostname.replace(/^www\\./, ''); } catch {}
+        const title = (a.innerText || a.getAttribute('aria-label') || '').trim();
+        return { index: idx + 1, ...(title ? { title } : {}), url: a.href, domain };
+      });
       turns.push({
         turnIndex: index++,
         role: role === 'user' ? 'user' : 'assistant',
         markdownContent: text,
         codeBlocks: role === 'user' ? [] : __codeBlocksOf(node),
+        citations,
         contentHash: String(text.length),
       });
     }

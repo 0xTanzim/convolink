@@ -1,23 +1,54 @@
 import type { PlatformId } from "./platform.port.js";
 
-export type BrowserId = "chrome" | "brave" | "edge" | "chromium" | "firefox" | "zen";
+export type BrowserId =
+  | "chrome"
+  | "brave"
+  | "edge"
+  | "chromium"
+  | "firefox"
+  | "firefox-dev"
+  | "firefox-beta"
+  | "zen";
 
-export type TransportId = "raw-cdp" | "agent-browser" | "firefox-bidi" | "extension-bridge";
+export type TransportId = "raw-cdp" | "firefox-bidi" | "extension-bridge";
+
+export interface BrowserBinding {
+  readonly browserId: BrowserId;
+  readonly transport: TransportId;
+  readonly clientId?: string;
+  readonly profileId?: string;
+  readonly profilePath?: string;
+  readonly profileLabel?: string;
+  readonly port?: number;
+  readonly host?: string;
+}
+
+export interface DeviceBindingProfile {
+  readonly default: BrowserBinding;
+  readonly platforms?: Partial<Record<PlatformId, BrowserBinding>>;
+  readonly defaultPlatform?: PlatformId;
+}
 
 /**
- * Machine-local target for this project. `version` is required on write; files
- * written before this field existed are read as v1.
+ * Machine-local target for this project. Supports both v1 (flat) and v2
+ * (default + per-platform + per-device) schemas.
  */
 export interface ConvoProjectConfig {
-  readonly version?: 1;
+  readonly version?: 1 | 2;
   readonly browserId?: BrowserId;
   readonly browserPath?: string;
   readonly profileId?: string;
   readonly profilePath?: string;
+  readonly profileLabel?: string;
+  readonly clientId?: string;
   readonly transport?: TransportId;
   readonly port?: number;
+  readonly host?: string;
   readonly extension?: "off" | "paired";
   readonly defaultPlatform?: PlatformId;
+  readonly default?: BrowserBinding;
+  readonly platforms?: Partial<Record<PlatformId, BrowserBinding>>;
+  readonly devices?: Readonly<Record<string, DeviceBindingProfile>>;
   // Legacy fields kept readable for existing files; not written back.
   readonly browser?: string;
   readonly profileEmail?: string;
@@ -25,12 +56,20 @@ export interface ConvoProjectConfig {
   readonly cdpPort?: number;
 }
 
+export interface ConvoProjectConfigV2 {
+  readonly version: 2;
+  readonly default: BrowserBinding;
+  readonly platforms?: Partial<Record<PlatformId, BrowserBinding>>;
+  readonly defaultPlatform?: PlatformId;
+  readonly devices?: Readonly<Record<string, DeviceBindingProfile>>;
+}
+
 export type ConfigReadStatus = "missing" | "ok" | "invalid";
 
-export interface ConfigReadResult {
+export interface ConfigReadResult<T = ConvoProjectConfig> {
   readonly status: ConfigReadStatus;
   readonly path: string;
-  readonly config: ConvoProjectConfig | null;
+  readonly config: T | null;
   /** Present when status is "invalid": names the file and what is wrong. */
   readonly problem?: string;
 }

@@ -5,8 +5,10 @@ import { HostEnv } from "../core/env/host-env.js";
 import { DaemonClient } from "../adapters/daemon/daemon-client.js";
 import { BridgeDaemonService } from "../adapters/daemon/bridge-daemon.service.js";
 import { createContainer } from "../container.js";
-import { loadResolution } from "./config-context.js";
+import { loadPlatformBindings, loadResolution } from "./config-context.js";
 import { clearDaemonStatus, readDaemonStatus, writeDaemonStatus } from "./daemon-status.js";
+import { resolveCliVersion } from "./cli.version.js";
+import { fetchExtensionBridgeStatus } from "../adapters/browsers/extension-bridge.status.js";
 
 export interface DaemonCliOptions {
   readonly socketPath?: string;
@@ -52,7 +54,12 @@ export async function ensureDaemonRunning(options: DaemonCliOptions = {}): Promi
   const socketPath = options.socketPath ?? HostEnv.getSocketPath();
   const client = new DaemonClient({ socketPath });
   try {
-    if (await client.isAlive()) return true;
+    if (await client.isAlive()) {
+      const status = readDaemonStatus(socketPath);
+      const currentVersion = resolveCliVersion();
+      if (!status?.version || status.version === currentVersion) return true;
+      await handleDaemon(["stop"], options);
+    }
 
     const dir = path.dirname(socketPath);
     if (!fs.existsSync(dir)) {
@@ -166,8 +173,33 @@ export async function handleDaemon(args: string[], options: DaemonCliOptions = {
         const container = createContainer(resolution.ok ? { resolution: resolution.value } : {});
         const transport = resolution.ok ? resolution.value.transport : container.browser.id;
         const endpoint = resolution.ok ? resolution.value.endpoint : "default";
-        writeDaemonStatus({ transport, endpoint, browserId: resolution.ok ? resolution.value.browserId : "unconfigured", startedAt: new Date().toISOString() }, socketPath);
-        const daemon = new BridgeDaemonService({ orchestrator: container.orchestrator, socketPath, pidPath });
+        writeDaemonStatus({ transport, endpoint, browserId: resolution.ok ? resolution.value.browserId : "unconfigured", startedAt: new Date().toISOString(), version: resolveCliVersion() }, socketPath);
+        const byCwd = new Map<string, ReturnType<typeof createContainer>>();
+        const sharedExtBrowser = container.browser.id === "extension-bridge" ? container.browser : undefined;
+        const daemon = new BridgeDaemonService({
+          orchestrator: container.orchestrator,
+          socketPath,
+          pidPath,
+          resolveOrchestrator: async (cwd) => {
+            if (!cwd) return container.orchestrator;
+            const cached = byCwd.get(cwd);
+            if (cached) return cached.orchestrator;
+            const [res, platformBindings] = await Promise.all([
+              loadResolution(undefined, cwd),
+              loadPlatformBindings(cwd).catch(() => undefined),
+            ]);
+            const resolved = res.ok ? res.value : undefined;
+            const useSharedExt = sharedExtBrowser && (!resolved || resolved.transport === "extension-bridge") && !platformBindings;
+            const sub = createContainer({
+              ...(resolved ? { resolution: resolved } : {}),
+              ...(platformBindings ? { platformBindings } : {}),
+              ...(useSharedExt ? { browser: sharedExtBrowser } : {}),
+              workDir: cwd,
+            });
+            byCwd.set(cwd, sub);
+            return sub.orchestrator;
+          },
+        });
         await daemon.start();
         console.log(`🚀 ConvoLink Daemon started in foreground on ${socketPath}`);
         console.log(`   Transport: ${transport} (${endpoint})`);
@@ -193,6 +225,7 @@ export async function handleDaemon(args: string[], options: DaemonCliOptions = {
     }
     case "stop": {
       const isAlive = await client.isAlive();
+      const restarting = args.includes("--restarting");
       if (!isAlive) {
         if (fs.existsSync(socketPath)) try { fs.unlinkSync(socketPath); } catch {}
         if (fs.existsSync(pidPath)) try { fs.unlinkSync(pidPath); } catch {}
@@ -200,7 +233,7 @@ export async function handleDaemon(args: string[], options: DaemonCliOptions = {
         return 0;
       }
       try {
-        await client.sendRequest("stop", undefined, 2000);
+        await client.sendRequest("stop", restarting ? { restarting: true } : undefined, 2000);
       } catch {}
       if (fs.existsSync(pidPath)) {
         try {
@@ -212,12 +245,22 @@ export async function handleDaemon(args: string[], options: DaemonCliOptions = {
       return 0;
     }
     case "restart": {
-      await handleDaemon(["stop"], options);
-      await new Promise((r) => setTimeout(r, 500));
-      return handleDaemon(["start"], options);
+      const hadClients = (await fetchExtensionBridgeStatus(9224, 250)).clients.length > 0;
+      await handleDaemon(["stop", "--restarting"], options);
+      await new Promise((r) => setTimeout(r, 350));
+      const code = await handleDaemon(["start"], options);
+      if (code === 0 && hadClients) {
+        const deadline = Date.now() + 2500;
+        while (Date.now() < deadline) {
+          const st = await fetchExtensionBridgeStatus(9224, 200);
+          if (st.clients.length > 0) break;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+      }
+      return code;
     }
     default:
       console.error(`Unknown daemon command: ${sub}. Use: status, start, stop, restart`);
-      return 1;
+      return 2;
   }
 }

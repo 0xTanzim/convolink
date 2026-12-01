@@ -8,7 +8,7 @@ import { FakeThreadStore } from "../fakes/fake-storage.js";
 import { DeepSeekDriver } from "../../src/adapters/platforms/deepseek.driver.js";
 import { LockService } from "../../src/core/services/lock.service.js";
 import { PolicyService } from "../../src/core/services/policy.service.js";
-import { ArtifactService } from "../../src/core/services/artifact.service.js";
+import { ResponseParserService } from "../../src/core/services/response-parser.service.js";
 import type { WorkspaceSinkPort } from "../../src/core/ports/storage.port.js";
 import type { ConversationTurn } from "../../src/core/ports/platform.port.js";
 import type { ContextPacket } from "../../src/core/ports/compiler.port.js";
@@ -18,23 +18,23 @@ describe("Milestone 2 Challenger Suite: MCP, CLI & Storage", () => {
   // Area 1: MCP convo_ask Schema, Execution Metadata & Notifications
   // --------------------------------------------------------------------------
   describe("Area 1: MCP Schema, Execution & JSON-RPC Notifications", () => {
-    it("empirically verifies convo_ask schema contains targetId, writeFiles, and outDir", () => {
+    it("empirically verifies convo_ask schema contains targetId, files, and omits writeFiles/outDir", () => {
       const askTool = MCP_TOOLS.find((t) => t.name === "convo_ask");
       expect(askTool).toBeDefined();
 
       const properties = askTool!.inputSchema.properties as Record<string, { type: string; description: string }>;
       expect(properties.targetId).toBeDefined();
       expect(properties.targetId?.type).toBe("string");
-      expect(properties.writeFiles).toBeDefined();
-      expect(properties.writeFiles?.type).toBe("boolean");
-      expect(properties.outDir).toBeDefined();
-      expect(properties.outDir?.type).toBe("string");
+      expect(properties.files).toBeDefined();
+      expect(properties.files?.type).toBe("array");
+      expect(properties.writeFiles).toBeUndefined();
+      expect(properties.outDir).toBeUndefined();
 
       // Verify required fields
       expect(askTool!.inputSchema.required).toEqual(["prompt"]);
     });
 
-    it("verifies tool call execution returns writtenFiles, riskLabels, and redactedSecretsCount", async () => {
+    it("verifies tool call execution returns advisory snippets, riskLabels, and redactedSecretsCount without disk writes", async () => {
       const browser = new FakeBrowserPort();
       browser.evalResponseMap.set("resolveSelectors", {
         ok: true, layoutVariant: "v1", composerSelector: "textarea", sendButtonSelector: "button",
@@ -46,29 +46,16 @@ describe("Milestone 2 Challenger Suite: MCP, CLI & Storage", () => {
         codeBlocks: [{ language: "ts", code: "// filepath: generated.ts\nexport const x = 42;" }],
       });
 
-      const fakeFileSink: WorkspaceSinkPort = {
-        persist: async (artifacts, options) => ({
-          writtenFiles: artifacts.map((a) => ({
-            path: `${options.outDir}/${a.relativePath}`,
-            relativePath: a.relativePath,
-            bytes: a.content.length,
-          })),
-          skippedFiles: [],
-        }),
-      };
-
       const orchestrator = new SessionOrchestrator({
         browser,
         drivers: [new DeepSeekDriver()],
         lockService: new LockService(),
         policyGate: new PolicyService(),
-        artifactService: new ArtifactService(),
-        fileSink: fakeFileSink,
+        responseParser: new ResponseParserService(),
       });
 
       const server = new McpServer(orchestrator);
 
-      // Tool call with a secret and writeFiles enabled
       const response = await server.handleMessage({
         jsonrpc: "2.0",
         id: "call-1",
@@ -78,20 +65,19 @@ describe("Milestone 2 Challenger Suite: MCP, CLI & Storage", () => {
           arguments: {
             prompt: "Please review token ghp_123456789012345678901234567890123456",
             platform: "deepseek",
-            writeFiles: true,
-            outDir: "./output-artifacts",
           },
         },
       });
 
       expect(response).not.toBeNull();
       expect(response?.id).toBe("call-1");
-      const result = response?.result;
+      const result = response?.result as Record<string, unknown> | undefined;
       expect(result).toBeDefined();
+      expect(result?.writtenFiles).toBeUndefined();
 
-      // Verify return properties
-      expect(Array.isArray(result?.writtenFiles)).toBe(true);
-      expect(result?.writtenFiles).toContain("./output-artifacts/generated.ts");
+      const structured = result?.structuredContent as { snippets?: Array<{ targetFile?: string }> } | undefined;
+      expect(Array.isArray(structured?.snippets)).toBe(true);
+      expect(structured?.snippets?.[0]?.targetFile).toBe("generated.ts");
 
       expect(Array.isArray(result?.riskLabels)).toBe(true);
       expect(result?.riskLabels).toContain("contains_destructive_command");
@@ -136,33 +122,29 @@ describe("Milestone 2 Challenger Suite: MCP, CLI & Storage", () => {
   // Area 2: CLI Argument Parser Aliases & Boundary Conditions
   // --------------------------------------------------------------------------
   describe("Area 2: CLI Argument Aliases & Boundary Resilience", () => {
-    it("verifies parseAskArgs parses -p, -t, --targetId, and -o aliases", () => {
-      const parsedShort = parseAskArgs(["-p", "deepseek", "-t", "tab-42", "-o", "./short-out", "hello"]);
+    it("verifies parseAskArgs parses -p, -t, --targetId, and --files aliases", () => {
+      const parsedShort = parseAskArgs(["-p", "deepseek", "-t", "tab-42", "--files", "src/a.ts", "hello"]);
       expect(parsedShort.platform).toBe("deepseek");
       expect(parsedShort.targetId).toBe("tab-42");
-      expect(parsedShort.outDir).toBe("./short-out");
+      expect(parsedShort.files).toEqual(["src/a.ts"]);
       expect(parsedShort.prompt).toBe("hello");
 
       const parsedTargetId = parseAskArgs(["--targetId", "tab-99", "check tab"]);
       expect(parsedTargetId.targetId).toBe("tab-99");
       expect(parsedTargetId.prompt).toBe("check tab");
 
-      const parsedLong = parseAskArgs(["--platform", "gemini", "--target", "tab-100", "--out-dir", "./long-out", "hi"]);
+      const parsedLong = parseAskArgs(["--platform", "gemini", "--target", "tab-100", "--files", "src/b.ts:1-20", "hi"]);
       expect(parsedLong.platform).toBe("gemini");
       expect(parsedLong.targetId).toBe("tab-100");
-      expect(parsedLong.outDir).toBe("./long-out");
+      expect(parsedLong.files).toEqual(["src/b.ts:1-20"]);
       expect(parsedLong.prompt).toBe("hi");
     });
 
-    it("verifies parseCompareArgs parses -o alias identically to --out-dir", () => {
-      const parsedShort = parseCompareArgs(["-o", "./cmp-short", "--platforms", "chatgpt,deepseek", "compare"]);
-      expect(parsedShort.outDir).toBe("./cmp-short");
+    it("verifies parseCompareArgs parses --files and --platforms", () => {
+      const parsedShort = parseCompareArgs(["--files", "src/a.ts", "--platforms", "chatgpt,deepseek", "compare"]);
+      expect(parsedShort.files).toEqual(["src/a.ts"]);
       expect(parsedShort.platforms).toEqual(["chatgpt", "deepseek"]);
       expect(parsedShort.prompt).toBe("compare");
-
-      const parsedLong = parseCompareArgs(["--out-dir", "./cmp-long", "compare"]);
-      expect(parsedLong.outDir).toBe("./cmp-long");
-      expect(parsedLong.prompt).toBe("compare");
     });
 
     it("stress-tests CLI parser against boundary inputs without values and mixed flags", () => {
@@ -174,15 +156,14 @@ describe("Milestone 2 Challenger Suite: MCP, CLI & Storage", () => {
       const trailingTarget = parseAskArgs(["-t"]);
       expect(trailingTarget.targetId).toBeUndefined();
 
-      const trailingOut = parseCompareArgs(["-o"]);
-      expect(trailingOut.outDir).toBeUndefined();
+      const trailingFiles = parseCompareArgs(["--files"]);
+      expect(trailingFiles.files).toBeUndefined();
 
       // Interspersed flags and prompt words
-      const mixed = parseAskArgs(["word1", "-p", "claude", "word2", "-w", "-o", "./dir", "word3", "--think"]);
+      const mixed = parseAskArgs(["word1", "-p", "claude", "word2", "--files", "src/x.ts", "word3", "--think"]);
       expect(mixed.prompt).toBe("word1 word2 word3");
       expect(mixed.platform).toBe("claude");
-      expect(mixed.writeFiles).toBe(true);
-      expect(mixed.outDir).toBe("./dir");
+      expect(mixed.files).toEqual(["src/x.ts"]);
       expect(mixed.toggles.think).toBe(true);
     });
   });

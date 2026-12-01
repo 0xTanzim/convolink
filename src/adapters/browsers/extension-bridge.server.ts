@@ -52,6 +52,10 @@ export class ExtensionBridgeServer {
 
   private server: Server<unknown> | null = null;
   private readonly pendingRequests = new Map<number, PendingRequest>();
+  private readonly streamListeners = new Map<
+    number,
+    { readonly ws?: ServerWebSocket<unknown>; readonly listener: (frame: Record<string, unknown>) => void }
+  >();
   private messageCounter = 0;
   private sweeper: ReturnType<typeof setInterval> | null = null;
 
@@ -66,6 +70,10 @@ export class ExtensionBridgeServer {
 
   public isListening(): boolean {
     return this.server !== null;
+  }
+
+  public getBoundPort(): number {
+    return this.server?.port ?? this.port;
   }
 
   public getConnectedClients(): ClientHealth[] {
@@ -108,6 +116,13 @@ export class ExtensionBridgeServer {
     this.sweeper ??= setInterval(() => this.evictStaleClients(), this.sweepIntervalMs);
   }
 
+  public broadcastRestarting(retryInMs = 500): void {
+    const frame = JSON.stringify({ type: "DAEMON_RESTARTING", retryInMs });
+    for (const client of this.registry.getAll()) {
+      try { client.ws.send(frame); } catch {}
+    }
+  }
+
   public async stop(): Promise<void> {
     if (this.sweeper) clearInterval(this.sweeper);
     this.sweeper = null;
@@ -121,8 +136,25 @@ export class ExtensionBridgeServer {
     }
   }
 
-  public sendRequestToClient<T>(ws: ServerWebSocket<unknown>, type: string, payload: Record<string, unknown>): Promise<T> {
+  public onStreamEvent(
+    requestId: number,
+    listener: (frame: Record<string, unknown>) => void,
+    ws?: ServerWebSocket<unknown>,
+  ): () => void {
+    this.streamListeners.set(requestId, { ws, listener });
+    return () => {
+      this.streamListeners.delete(requestId);
+    };
+  }
+
+  public sendRequestWithId<T>(
+    ws: ServerWebSocket<unknown>,
+    type: string,
+    payload: Record<string, unknown>,
+    onId?: (id: number) => void,
+  ): Promise<T> {
     const id = ++this.messageCounter;
+    onId?.(id);
     this.trace(
       `→ ${type} id=${id} target=${String(payload.targetId ?? "-")} platform=${String(payload.platform ?? "-")} ` +
         `payload=${JSON.stringify(payload).slice(0, 220)}`,
@@ -135,13 +167,17 @@ export class ExtensionBridgeServer {
       }, this.requestTimeoutMs);
       this.pendingRequests.set(id, { ws, resolve: resolve as (value: unknown) => void, reject, timer });
       try {
-        ws.send(JSON.stringify({ v: 2, id, type, ...payload }));
+        ws.send(JSON.stringify({ v: 3, id, type, ...payload }));
       } catch (error) {
         clearTimeout(timer);
         this.pendingRequests.delete(id);
         reject(error as Error);
       }
     });
+  }
+
+  public sendRequestToClient<T>(ws: ServerWebSocket<unknown>, type: string, payload: Record<string, unknown>): Promise<T> {
+    return this.sendRequestWithId<T>(ws, type, payload);
   }
 
   public rejectAll(error: Error): void {
@@ -172,6 +208,21 @@ export class ExtensionBridgeServer {
         }
         return;
       }
+      if (message.event === "AUTH_UPDATED" && message.authState && typeof message.authState === "object") {
+        this.registry.updateAuthState(ws, message.authState as Record<string, never>);
+        return;
+      }
+      if (
+        typeof message.event === "string" &&
+        typeof message.requestId === "number" &&
+        (message.event === "STREAM_STATUS" ||
+          message.event === "STREAM_DELTA" ||
+          message.event === "GENERATION_DONE" ||
+          message.event === "GENERATION_ERROR")
+      ) {
+        this.streamListeners.get(message.requestId)?.listener(message);
+        return;
+      }
       if (typeof message.id === "number" && this.pendingRequests.has(message.id)) {
         const pending = this.pendingRequests.get(message.id)!;
         this.pendingRequests.delete(message.id);
@@ -199,22 +250,39 @@ export class ExtensionBridgeServer {
       this.pendingRequests.delete(id);
       pending.reject(new ConvoError("transport-disconnected", "The extension disconnected mid-request.", "Reconnect the extension and retry.", { retryable: true }));
     }
+    for (const [requestId, entry] of this.streamListeners.entries()) {
+      if (entry.ws && entry.ws !== ws) continue;
+      this.streamListeners.delete(requestId);
+      entry.listener({
+        v: 3,
+        event: "GENERATION_ERROR",
+        requestId,
+        error: { code: "transport-disconnected", message: "The extension disconnected mid-stream.", retryable: true },
+      });
+    }
   }
 
   private handleHandshake(ws: ServerWebSocket<unknown>, message: Record<string, unknown>): void {
-    if (message.protocolVersion !== 2) {
-      ws.send(JSON.stringify({ type: "HANDSHAKE_ACK", success: false, protocolVersion: 2, error: "protocol-mismatch" }));
+    const version = message.protocolVersion;
+    if (version !== 2 && version !== 3) {
+      ws.send(JSON.stringify({ type: "HANDSHAKE_ACK", success: false, protocolVersion: 3, error: "protocol-mismatch" }));
       ws.close(4001, "protocol-mismatch");
       return;
     }
     const auth = validateHandshakeToken(message.token as string | undefined, this.tokenService);
     if (!auth.valid) {
-      ws.send(JSON.stringify({ type: "HANDSHAKE_ACK", success: false, protocolVersion: 2, error: auth.error }));
+      ws.send(JSON.stringify({ type: "HANDSHAKE_ACK", success: false, protocolVersion: version, error: auth.error }));
       ws.close(4001, auth.error ?? "unauthorized");
       return;
     }
     const client = this.registry.register(ws, message as never);
-    ws.send(JSON.stringify({ type: "HANDSHAKE_ACK", success: true, serverGeneration: client.serverGeneration, protocolVersion: 2 }));
+    ws.send(JSON.stringify({
+      type: "HANDSHAKE_ACK",
+      success: true,
+      serverGeneration: client.serverGeneration,
+      protocolVersion: version,
+      assignedClientId: client.clientId,
+    }));
   }
 
   private evictStaleClients(): void {

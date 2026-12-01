@@ -20,7 +20,7 @@ Configure which browser and profile ConvoLink should drive.
 Options:
   -b, --browser <name>    Browser name (chrome, brave, edge, chromium, firefox, zen)
   --profile <path>        Profile directory or profile ID
-  --transport <name>      Transport mode (raw-cdp, firefox-bidi, agent-browser, extension-bridge)
+  --transport <name>      Transport mode (extension-bridge, firefox-bidi, raw-cdp)
   --save-only, --no-verify Save configuration immediately without probing browser socket
   --no-verify-tab         Skip opening test tab during verification
   --show                  Display current project configuration

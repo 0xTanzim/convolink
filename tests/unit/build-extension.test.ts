@@ -57,11 +57,12 @@ describe("Extension Build & Packaging Pipeline", () => {
 
   it("generates both manifests from one version and host list", () => {
     const version = getProjectVersion();
+    const { toManifestVersion } = require("../../scripts/build-extension.js") as typeof import("../../scripts/build-extension.js");
     const chrome = buildManifest("chrome", version);
     const firefox = buildManifest("firefox", version);
 
-    expect(chrome.version).toBe(version);
-    expect(firefox.version).toBe(version);
+    expect(chrome.version).toBe(toManifestVersion(version));
+    expect(firefox.version).toBe(toManifestVersion(version));
     expect(chrome.host_permissions).toEqual([
       "https://chatgpt.com/*",
       "https://chat.deepseek.com/*",

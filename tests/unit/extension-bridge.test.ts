@@ -14,7 +14,7 @@ describe("ExtensionBridgeAdapter", () => {
   it("reports adapter id as extension-bridge with correct capabilities", () => {
     adapter = new ExtensionBridgeAdapter(19224);
     expect(adapter.id).toBe("extension-bridge");
-    expect(adapter.capabilities.protocol).toBe("cdp");
+    expect(adapter.capabilities.protocol).toBe("webextension");
     expect(adapter.capabilities.browserFamily).toBe("chromium");
   });
 

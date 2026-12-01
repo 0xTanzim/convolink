@@ -48,3 +48,19 @@ export async function sendTrustedText(api: ExtensionApi, tabId: number, text: st
     await debuggerApi.detach(target).catch(() => undefined);
   }
 }
+
+/**
+ * Forces a background tab's rendering pipeline & focus state active via chrome.debugger
+ * without switching tabs or stealing OS window focus.
+ */
+export async function wakeBackgroundTabCdp(api: ExtensionApi, tabId: number): Promise<void> {
+  const debuggerApi = requireDebugger(api);
+  const target = { tabId };
+  await debuggerApi.attach(target, DEBUGGER_PROTOCOL);
+  try {
+    await debuggerApi.sendCommand(target, "Emulation.setFocusEmulationEnabled", { enabled: true }).catch(() => undefined);
+    await debuggerApi.sendCommand(target, "Page.setWebLifecycleState", { state: "active" }).catch(() => undefined);
+  } finally {
+    await debuggerApi.detach(target).catch(() => undefined);
+  }
+}

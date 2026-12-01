@@ -46,12 +46,16 @@ export class FirefoxBidiAdapter implements BrowserPort {
       const contexts = res.contexts || [];
       const tabs: TabDescriptor[] = [];
       for (const c of contexts) {
-        let title = c.url || "Firefox Tab";
+        const rawUrl = String(c.url || "");
+        if (!rawUrl || rawUrl === "about:blank" || rawUrl === "about:newtab" || rawUrl === "about:home" || rawUrl.startsWith("moz-extension://")) {
+          continue;
+        }
+        let title = rawUrl || "Firefox Tab";
         try {
           const evalRes = await this.send("script.evaluate", { expression: "document.title", target: { context: c.context }, awaitPromise: true, resultOwnership: "none" }, 3000);
           if (evalRes?.result?.value) title = String(evalRes.result.value);
         } catch {}
-        tabs.push({ targetId: c.context, url: c.url || "about:blank", title: title || c.url || "Firefox Tab" });
+        tabs.push({ targetId: c.context, url: rawUrl, title: title || rawUrl || "Firefox Tab" });
       }
       return tabs;
     } catch (err: unknown) {
@@ -194,10 +198,18 @@ export class FirefoxBidiAdapter implements BrowserPort {
   }
 
   public async createTab(url: string): Promise<TabDescriptor> {
+    if (!url || url === "about:blank") {
+      throw new Error("Refusing to open blank tab");
+    }
     const res = await this.send("browsingContext.create", { type: "tab" });
     const contextId = res.context;
-    if (url && url !== "about:blank") await this.send("browsingContext.navigate", { context: contextId, url, wait: "interactive" }, 30_000);
-    return { targetId: contextId, url, title: `Firefox Tab` };
+    try {
+      await this.send("browsingContext.navigate", { context: contextId, url, wait: "interactive" }, 30_000);
+      return { targetId: contextId, url, title: "Firefox Tab" };
+    } catch (err) {
+      await this.closeTab(contextId).catch(() => {});
+      throw err;
+    }
   }
 
   public async closeTab(targetId: string): Promise<void> {

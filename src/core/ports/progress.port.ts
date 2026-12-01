@@ -9,6 +9,7 @@ export interface ProgressEvent {
 
 export interface ProgressPort {
   report(event: ProgressEvent): void;
+  onDelta?(delta: string): void;
 }
 
 export function elapsedReporter(startedAt = Date.now()): (stage: QueryStage, platform?: string, detail?: string) => void {

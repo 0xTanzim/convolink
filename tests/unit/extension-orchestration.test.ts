@@ -156,8 +156,8 @@ describe("Extension Bridge End-to-End Provider Orchestration", () => {
 
     expect(reply.turn.markdownContent).toContain("Here is your helper file");
     expect(reply.turn.role).toBe("assistant");
-    expect(reply.artifacts?.length).toBe(1);
-    expect(reply.artifacts?.[0]?.relativePath).toBe("src/helper.ts");
+    expect(reply.snippets?.length).toBe(1);
+    expect(reply.snippets?.[0]?.targetFile).toBe("src/helper.ts");
 
     // Verify durable ledger saved both turns
     const savedTurns = await threadStore.getTurns("test-thread-123");

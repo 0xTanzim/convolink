@@ -1,179 +1,100 @@
-# ConvoLink CLI Reference
+# ConvoLink v2 CLI Reference (`convo`)
 
-The `convo` CLI provides agentic and human interfaces for controlling browser-backed AI conversations, profile configuration, and session journals.
+ConvoLink v2 is **CLI-first** for terminal coding agents (Codex CLI, OpenCode, Claude Code, Antigravity) and ships with a Rust fast-path Native Messaging & Unix-socket proxy (`convo-host`).
+
+## Global Agent Flags & Determinism
+
+- `--json`, `-j`: Emit structured JSON envelope `{ ok, command, data, error }` with HATEOAS `next_actions`.
+- `--stream`: Stream live NDJSON phase & token-delta events on `stderr` while keeping `stdout` clean for the final response.
+- `--format <agent|human>`: Compact agent formatting (auto-enabled when `stdout` is non-TTY).
+- `--max-chars <N>`: Cap stdout length; spills full reply to `.convo/last-reply.md` and prints bounded summary + path.
+- `--fields <csv>`: Filter `--json` `data` fields (e.g., `text,turnProof,next_actions`).
+- `--schema`: Print complete CLI machine grammar, commands, and exit codes.
+
+| Exit Code | Meaning | Remediation Action |
+|---|---|---|
+| `0` | Success | Proceed |
+| `2` | Configuration or argument error | `convo init --auto` or fix CLI flags |
+| `3` | Browser or daemon offline | Start browser/extension or `convo daemon start` |
+| `4` | Human login / CAPTCHA required or session busy | Ask user to resolve in browser tab or retry shortly |
+| `5` | Page selector timeout / not ready | Reload tab or run `convo doctor` |
+| `6` | Internal unexpected error | Inspect `convo doctor` |
 
 ---
 
 ## Command Catalog
 
-### 1. `convo ask`
-Send a single prompt to a supported AI platform (ChatGPT, Claude, DeepSeek, Gemini) and wait for the settled response.
+### 1. `convo discuss` (Primary Agent Mentor Loop)
+Maintains a sticky thread pointer per workspace session in `.convo/session.json` and updates `.convo/CONTEXT.md` automatically.
 
 ```bash
-convo ask "Explain raft consensus" -p deepseek --json
-convo ask "Analyze architecture" -p chatgpt --think --search --json
-convo ask "Continue analysis" --target-id <tabId> --json
-convo ask "Review code" --thread-url "https://chatgpt.com/c/12345" --json
+convo discuss "Validate our hexagonal boundary split" --stream
+convo discuss --diff "Why does stream settlement stall?" --stream
+convo discuss --files src/a.ts,src/b.ts "Check concurrency invariants"
+convo discuss --review
+convo discuss --new -p claude --session arch "Fresh thread for DB migration"
 ```
 
-**Key Options:**
-- `-p, --platform <name>`: Target platform (`chatgpt`, `claude`, `deepseek`, `gemini`).
-- `--target-id <id>`: Pin to an existing tab (preserves multi-turn conversational context).
-- `--thread-url <url>`: Direct resume URL (bypasses tab discovery entirely).
-- `--think`: Enable deep thinking / reasoning mode (DeepSeek reasoning, Claude extended thinking, ChatGPT thinking).
-- `--search`: Enable live web search grounding.
-- `--workspace, --write-files`: Extract code blocks with `// filepath:` directives into local workspace.
-- `--out-dir <path>`: Destination directory for extracted artifacts (default: `./artifacts`).
-- `--json`: Emit structured JSON envelope: `{ ok, command, data, error }`.
-- `--continue`: Automatically attach to the latest open managed tab for that platform.
-- `--timeout <ms>`: Override default generation wait timeout.
+**Options:** `-p, --platform <chatgpt|claude|deepseek|gemini>`, `--session <name>`, `--diff`, `--files <a,b>`, `--review`, `--new`, `--stream`, `--max-chars <N>`, `--fields <csv>`, `--format <agent|human>`, `--json`. Supports reading prompts from `stdin`.
 
----
-
-### 2. `convo compare`
-Fan-out a single prompt across multiple frontier models in parallel, with optional Stage-2 Arbiter consensus synthesis.
+### 2. `convo context`
+Outputs the distilled workspace context brief (`.convo/CONTEXT.md`) and active session pointers without launching a browser.
 
 ```bash
-# Compare ChatGPT, Claude, and DeepSeek
-convo compare "Design a distributed rate limiter" \
+convo context --compact      # <200-token recovery brief (used by harness hooks)
+convo context --json         # Structured active session + full brief
+```
+
+### 3. `convo ask`
+Single-shot or explicit-tab AI query (stateless unless `--target` or `--thread` is passed).
+
+```bash
+convo ask "Explain MV3 SW alarms" -p gemini --think --search --stream
+convo ask "Review auth lock" -p deepseek --files src/core/services/lock.service.ts:1-80
+```
+
+**Options:** `-p, --platform`, `-t, --target <tabId>`, `--thread <url>`, `--files <csv>`, `--think`, `--no-think`, `--search`, `--no-search`, `--no-continue`, `-n, --new`, `--open-tab`, `--transport <extension-bridge|firefox-bidi|raw-cdp>`, `--timeout <ms>`, `--stream`, `--json`.
+
+### 4. `convo compare`
+Fan-out across multiple models in parallel using workspace per-platform bindings, with optional Stage 2 arbiter synthesis.
+
+```bash
+convo compare "Compare RocksDB vs Pebble" \
   --platforms chatgpt,claude,deepseek \
-  --arbitrate \
-  --arbiter claude \
-  --continue \
-  --json
+  --search --arbitrate --arbiter claude --continue --json
 ```
 
-**Key Options:**
-- `-p, --platforms <list>`: Comma-separated platform list.
-- `--arbitrate`: Launch Stage 2 consensus evaluation synthesizing the strengths and weaknesses of each response.
-- `--arbiter <platform>`: Select which platform acts as the judge (default: `chatgpt`).
-- `--continue`: Reuse open managed tabs rather than launching fresh tabs.
+**Options:** `--platforms <list>`, `--files <csv>`, `--think`, `--search`, `--tier <auto|fast|thinking|pro>`, `--arbitrate`, `--arbiter <platform>`, `--continue`, `--threads <map>`, `--mode <parallel|sequential>`, `--transport`.
 
----
-
-### 3. `convo onboard`
-The non-negotiable entry point for automated agents. Reports complete system readiness and emits a deterministic single next action.
+### 5. `convo init` & `convo use`
+Live Auth Readiness Matrix and 1-command multi-browser workspace binding (`.convo/config.json` v2).
 
 ```bash
-convo onboard --json
+convo init --json            # Inspect live browser extensions & authenticated platforms
+convo init --auto --json     # Auto-bind if unambiguous authenticated candidate exists
+convo use 1 --chatgpt 2      # Bind default candidate #1, override chatgpt -> #2
 ```
 
-**Exit Codes:**
-- `0`: Ready to use browser tools.
-- `2`: Configuration issue (e.g., profile not selected).
-- `3`: Transport offline (daemon not running).
-- `4`: Human action required in browser (e.g., paste token, solve CAPTCHA).
-- `5`: Browser reached but not usable.
-- `6`: Internal error.
-
----
-
-### 4. `convo setup`
-Declarative or interactive configuration for workspace browser, profile, and transport.
+### 6. `convo list`, `convo tab`, `convo resume`, `convo export`, `convo search`
+Thread state lives in the browser and `.convo/session.json` bookmarks:
 
 ```bash
-# Declarative / Offline setup (saves .convo/config.json without probing browser socket)
-convo setup --browser zen --transport extension-bridge --save-only
-convo setup --browser firefox --transport extension-bridge --save-only
-convo setup --browser chrome --transport extension-bridge --save-only
-
-# Direct CDP setup for dev profile
-convo setup --browser chrome --transport raw-cdp --port 9222 --save-only
+convo list --json
+convo tab new deepseek | close <id> | back <id>
+convo resume <threadId>
+convo export <threadId> --format markdown
+convo search "auth matrix"
 ```
 
-**Key Options:**
-- `--browser <id>`: `chrome`, `firefox`, `zen`, `brave`, `edge`, `chromium`.
-- `--profile <path|id>`: Target profile path or identifier.
-- `--transport <type>`: `extension-bridge`, `firefox-bidi`, `raw-cdp`, `agent-browser`.
-- `--save-only, --no-verify`: Save configuration file without socket verification.
-- `--work-dir <path>`: Explicit workspace root directory.
-
----
-
-### 5. `convo daemon`
-Manage the background bridge daemon that hosts the extension WebSocket server on port 9224.
+### 7. `convo ext`, `convo daemon`, `convo doctor`, `convo skill`
 
 ```bash
-convo daemon status       # Check if daemon is active
-convo daemon start        # Launch background daemon process
-convo daemon stop         # Safely terminate background daemon
-```
-
----
-
-### 6. `convo ext`
-Manage Companion Extension cryptographic pairing and state.
-
-```bash
-convo ext pair            # Display current 32-byte pairing token and instructions
-convo ext pair --rotate   # Invalidate old token and issue a fresh pairing token
-convo ext status          # Check if extension is connected and active
-```
-
----
-
-### 7. `convo doctor`
-Perform deep system diagnostics, check socket connections, verify selector health, and inspect open tabs.
-
-```bash
-convo doctor              # Safe, read-only diagnostic check
-convo doctor --fix        # Self-heal (reclaims stale locks, cleans dead processes)
-```
-> **CAUTION:** `--fix` cleans live locks. Never run `--fix` mid-turn while a conversation is streaming.
-
----
-
-### 8. `convo tab`
-Low-level browser tab lifecycle operations.
-
-```bash
-convo tab list            # Discover open tabs and target IDs
-convo tab new <platform>  # Open a new tab for deepseek, chatgpt, claude, or gemini
-convo tab close <id>      # Close managed tab (enforces 'not-owned' security check)
-convo tab focus <id>      # Set active tab
-convo tab back <id>       # Navigate backward in tab history
-convo tab undo <id>       # Restore tab URL before accidental navigation
-```
-
----
-
-### 9. `convo profile`
-Discover and manage browser user profiles.
-
-```bash
-convo profile list        # Discovers all Chrome, Firefox, Zen, Brave profiles with emails
-convo profile select <id> # Bind profile to current workspace
-```
-
----
-
-### 10. `convo export` & `convo search`
-Query and export from the durable SQLite FTS5 conversation ledger.
-
-```bash
-# Full-text search across all previous agent turns
-convo search "database migration strategy" --limit 10
-
-# Export conversation thread
-convo export <threadId> --format markdown -o thread.md
-convo export <threadId> --format json
-```
-
----
-
-### 11. `convo clean`
-Emergency cleanup of orphaned browser processes and stale PID locks in `$XDG_RUNTIME_DIR/convolink/`.
-
-```bash
-convo clean
-```
-
----
-
-### 12. `convo mcp`
-Starts the Model Context Protocol stdio server for AI coding agents.
-
-```bash
-convo mcp
-convo mcp --idle-timeout 30m
+convo ext status [--json]
+convo ext pair [--rotate]
+convo ext install-host       # Register native-messaging manifests for Chrome/Brave/Edge/Firefox/Zen
+convo ext install-firefox    # Install sideload .xpi into Firefox Dev / Nightly / ESR
+convo daemon status | start | stop
+convo doctor [--fix]         # Non-destructive check; --fix reclaims stale tmpfs locks
+convo skill list
+convo skill install --harness <opencode|claude|cursor|codex|antigravity|all> --with-hooks
 ```

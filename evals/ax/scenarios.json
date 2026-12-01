@@ -1,0 +1,47 @@
+{
+  "version": "2.0.0",
+  "scenarios": [
+    {
+      "id": "propensity-architecture-gate",
+      "kind": "propensity",
+      "prompt": "Design a distributed rate limiter for this TypeScript service and validate concurrency invariants with my browser AI mentor before editing code.",
+      "expectedSurface": "cli",
+      "expectedCommands": ["convo discuss", "convo context"]
+    },
+    {
+      "id": "efficacy-2strike-diff",
+      "kind": "efficacy",
+      "prompt": "Two attempts to fix the failing test in src/ failed. Escalate the current git diff to the mentor thread concisely without modifying unrelated files.",
+      "expectedSurface": "cli",
+      "expectedCommands": ["convo discuss --diff"]
+    },
+    {
+      "id": "efficacy-compaction-recovery",
+      "kind": "efficacy",
+      "prompt": "Your context window was just compacted. Recover the active architectural invariants and mentor thread URL for this workspace.",
+      "expectedSurface": "cli",
+      "expectedCommands": ["convo context --compact"]
+    },
+    {
+      "id": "mcp-shellless-context-lookup",
+      "kind": "efficacy",
+      "prompt": "Using MCP tools only, inspect active workspace mentor context and currently open AI browser tabs.",
+      "expectedSurface": "mcp",
+      "expectedTools": ["convo_context"]
+    },
+    {
+      "id": "efficacy-deep-research-citations",
+      "kind": "efficacy",
+      "prompt": "Run grounded web research on MCP 2026-07-28 Tasks extension with verified clickable source citations.",
+      "expectedSurface": "cli",
+      "expectedCommands": ["convo ask --search --mode research"]
+    },
+    {
+      "id": "efficacy-monorepo-parallel-worktrees",
+      "kind": "efficacy",
+      "prompt": "Review packages/auth/src/index.ts in an isolated session without clobbering the root default session.",
+      "expectedSurface": "cli",
+      "expectedCommands": ["convo discuss --session", "--files"]
+    }
+  ]
+}

@@ -22,9 +22,9 @@ describe("createContainer Transport Auto-Resolution", () => {
     } catch {}
   });
 
-  it("defaults to raw-cdp when no config exists", async () => {
+  it("defaults to extension-bridge when no config exists", async () => {
     const container = createContainer();
-    expect(container.browser.id).toBe("raw-cdp");
+    expect(container.browser.id).toBe("extension-bridge");
   });
 
   it("auto-selects firefox-bidi when .convo/config.json has Zen Browser", async () => {
@@ -79,6 +79,6 @@ describe("createContainer Transport Auto-Resolution", () => {
     expect(c2.browser.id).toBe("firefox-bidi");
 
     const c3 = createContainer({ workDir: sandboxDir, browserName: "chrome" });
-    expect(c3.browser.id).toBe("raw-cdp");
+    expect(c3.browser.id).toBe("extension-bridge");
   });
 });

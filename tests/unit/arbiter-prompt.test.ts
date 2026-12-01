@@ -53,7 +53,8 @@ describe("ArbiterPromptBuilder", () => {
     expect(prompt).toContain("Candidate 2 (Platform: DeepSeek)");
     expect(prompt).toContain("ChatGPT solution: use a Map with delete/set");
     expect(prompt).toContain("DeepSeek solution: use doubly-linked list with hash map");
-    expect(prompt).toContain("Synthesized Production Solution");
+    expect(prompt).toContain("Consensus Claims");
+    expect(prompt).toContain("Actionable Plan for Local Agent");
   });
 
   it("filters out failed candidates and includes only successful responses", () => {
@@ -138,7 +139,7 @@ describe("ArbiterPromptBuilder", () => {
     expect(prompt).toContain("### Candidate B");
     expect(prompt).not.toContain("Candidate 1 (Platform: ChatGPT)");
     expect(prompt).not.toContain("Candidate 2 (Platform: Claude)");
-    expect(prompt).toContain("Crux-of-Disagreement Extraction");
+    expect(prompt).toContain("Asymmetric 1-of-N Insights");
   });
 
   test("arbitrates contemporary November 2026 frontier platforms (GPT-6, Claude Opus 5.5, DeepSeek v4, Gemini 4)", () => {
@@ -207,7 +208,8 @@ describe("ArbiterPromptBuilder", () => {
     expect(prompt).toContain("### Candidate B");
     expect(prompt).toContain("### Candidate C");
     expect(prompt).toContain("### Candidate D");
-    expect(prompt).toContain("Crux-of-Disagreement Extraction");
-    expect(prompt).toContain("Synthesized Production Solution");
+    expect(prompt).toContain("Asymmetric 1-of-N Insights");
+    expect(prompt).toContain("Consensus Claims");
+    expect(prompt).toContain("Actionable Plan for Local Agent");
   });
 });

@@ -1,47 +1,70 @@
 export function printHelp(): void {
-  console.log(`ConvoLink CLI (convo)
+  console.log(`ConvoLink CLI (v2.0.0) — Browser-Native Cross-Brain Continuity Runtime
 Usage:
-  convo doctor [--launch]        Check CDP connection, open tabs, and selector health
-  convo list                     List all currently open browser tabs
-  convo ask "<prompt>"           Send prompt to active browser session and stream reply
-  convo compare "<prompt>"       Query multiple models in parallel and emit comparison matrix
-  convo tab new <platform|url>   Spawn fresh tab for a platform (e.g. convo tab new deepseek)
-  convo tab close <targetId>     Close a specific browser tab cleanly
-  convo back [targetId]          Navigate active tab back in browser history
-  convo undo [targetId]          Revert mistake by restoring previous conversation URL
-  convo history [targetId]       Show recent session checkpoints and thread URLs
-  convo resume <threadId>        Rehydrate and re-open saved thread from persistent SQLite ledger
-  convo export <threadId>        Export structured conversation ledger (Markdown or JSON)
-  convo search <query>           Full-text search across historical conversation turns and code
-  convo onboard [--json]         One call that says what is ready and the exact next step
-  convo skill install            Install the agent skill into your harness (--harness, --dir, --force)
-  convo setup [--show|--reset]   Choose and verify the browser + profile; saves .convo/config.json
-  convo profile [list|select]    View and persist active browser profile in .convo/config.json
-  convo ext pair [--rotate]      Display or rotate extension pairing token for browser bridge
-  convo ext status [--json]      Show bridge state and connected extension clients
-  convo daemon [status|start|stop] Manage background singleton bridge daemon
-  convo clean                    Purge stray ghost browser processes and temporary debug profiles
-  convo mcp                      Launch Model Context Protocol (MCP) JSON-RPC server on stdio
+  convo discuss "<prompt>"       Continue sticky mentor thread (--diff, --files, --review, --new, --stream)
+  convo ask "<prompt>"           Send prompt to browser AI (--platform, --think, --search, --files, --new, -n, --open-tab)
+                                 Transport & continuation: --no-continue, --transport <extension-bridge|firefox-bidi|raw-cdp>
+  convo compare "<prompt>"       Query multiple models in parallel (--platforms, --arbitrate, --arbiter <platform>)
+  convo context [--compact]      Print distilled .convo/CONTEXT.md & active session state (<200 tokens compact)
+  convo init [--auto] [--json]   Inspect live Auth Readiness Matrix across browsers & profiles
+  convo use <idx> [overrides]    Bind workspace browser/profile in 1 step (supports --chatgpt <idx> etc.)
+  convo list [--json]            List currently open AI browser tabs
+  convo tab new <platform>       Open a new tab (--transport: extension-bridge | firefox-bidi | raw-cdp)
+  convo tab <close|back>         Manage owned browser tabs
+  convo resume <threadId>        Re-open a bookmarked thread URL in the browser
+  convo export <threadId>        Export live browser conversation as Markdown or JSON
+  convo search <query>           Search thread bookmarks and workspace briefs
+  convo history                  Show recent session checkpoints
+  convo undo [targetId]          Restore previous tab checkpoint
+  convo doctor [--fix]           Diagnose transport sockets, tabs, and locks
+  convo ext pair [--rotate]      Show pairing token & setup instructions (extension-bridge)
+  convo ext <status|install-host|install-firefox> Manage Companion Extension v2 & Native Messaging Host
+  convo skill install --harness <name|all> [--with-hooks] Install progressive-disclosure SKILL.md & hooks
+  convo daemon <status|start|stop> Manage background singleton bridge daemon
+  convo mcp                      Launch Lean 3-Tool MCP JSON-RPC server (stdio)
+  convo --schema                 Emit machine-readable CLI command & exit-code schema (JSON)
 
-Options for ask:
-  --new, -n                      Reset active tab to fresh chat before submitting prompt
-  --open-tab                     Spawn brand new tab in background before submitting
-  -p, --platform <id>            Target specific platform (deepseek | chatgpt | gemini | claude)
-  -t, --target, --targetId <id>  Target specific browser tab targetId
-  --transport <name>             Transport engine: raw-cdp (default) | agent-browser | firefox-bidi | extension-bridge
-  --think / --no-think           Enable or disable deep thinking mode
-  --search / --no-search         Enable or disable web search mode
-  --timeout <ms>                 Response wait timeout in milliseconds (default: 120000)
-  -w, --write-files              Extract and save code blocks to local workspace
-  -o, --out-dir <path>           Output directory for saved artifacts (default: ./artifacts)
-  --no-continue                  Disable automated stream continuation
-
-Options for compare:
-  --platforms <p1,p2>            Comma-separated platforms (default: chatgpt,deepseek,gemini)
-  --mode <parallel|sequential>   Execution schedule (default: parallel)
-  --arbitrate                    Trigger Stage 2 Technical Arbiter consensus synthesis
-  --arbiter <platform>           Designate specific arbiter platform (e.g. deepseek)
-  -o, --out-dir <path>           Directory to save REPORT.md and namespaced artifacts
-  --timeout <ms>                 Timeout per model execution (default: 120000)
+Global Agent Flags:
+  --json, -j                     Machine-readable JSON envelope with HATEOAS next_actions
+  --stream                       Emit live NDJSON phase/delta events on stderr
+  --format <agent|human>         Compact agent output (auto-enabled when stdout is non-TTY)
+  --max-chars <N>                Bound reply size on stdout and spill full text to .convo/last-reply.md
+  --fields <csv>                 Filter JSON data fields (e.g. text,turnProof,next_actions)
+  --schema                       Print JSON grammar for agents
 `);
+}
+
+export function getCliSchema() {
+  return {
+    version: "2.0.0",
+    exitCodes: {
+      0: "success",
+      2: "configuration_or_argument_error",
+      3: "transport_or_browser_offline",
+      4: "human_action_required_or_session_busy",
+      5: "page_not_ready_or_timeout",
+      6: "internal_error",
+    },
+    commands: {
+      discuss: { args: ["prompt"], flags: ["--diff", "--files", "--review", "--mode", "--think", "--search", "--research", "--tier", "--new", "--stream", "--session", "-p|--platform", "--max-chars", "--fields", "--format", "--json"] },
+      ask: { args: ["prompt"], flags: ["-p|--platform", "-t|--targetId", "--thread", "--think", "--search", "--files", "--stream", "--json"] },
+      compare: { args: ["prompt"], flags: ["--platforms", "--arbitrate", "--arbiter", "--files", "--think", "--search", "--tier", "--threads", "--continue", "--json"] },
+      context: { flags: ["--compact", "--session", "--if-active", "--json"] },
+      init: { flags: ["--auto", "--json"] },
+      use: { args: ["index"], flags: ["--chatgpt", "--claude", "--deepseek", "--gemini", "--json"] },
+      list: { flags: ["--json"] },
+      tab: { subcommands: ["new", "close", "back"], args: ["target"] },
+      resume: { args: ["threadId"] },
+      export: { args: ["threadId"], flags: ["--format"] },
+      search: { args: ["query"], flags: ["--limit", "--json"] },
+      history: { flags: ["--json"] },
+      undo: { args: ["targetId"] },
+      doctor: { flags: ["--fix", "--json"] },
+      daemon: { subcommands: ["status", "start", "stop", "restart"] },
+      mcp: { flags: ["--work-dir"] },
+      clean: { flags: ["--json"] },
+      ext: { subcommands: ["pair", "status", "install-host", "install-firefox", "exec"] },
+      skill: { subcommands: ["list", "install"], flags: ["--harness", "--dir", "--with-hooks", "--force"] },
+    },
+  };
 }

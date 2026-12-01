@@ -1,5 +1,5 @@
-export type BrowserAdapterId = "raw-cdp" | "agent-browser" | "firefox-bidi" | "extension-bridge";
-export type BrowserProtocol = "cdp" | "webdriver-bidi";
+export type BrowserAdapterId = "raw-cdp" | "firefox-bidi" | "extension-bridge";
+export type BrowserProtocol = "cdp" | "webdriver-bidi" | "webextension";
 export type BrowserFamily = "chromium" | "firefox" | "webkit" | "extension" | "unknown";
 
 export interface BrowserCapabilities {
@@ -55,6 +55,29 @@ export interface BrowserPort {
   /** Universal execution denominator across all transports */
   evaluate<T>(handle: SessionHandle, expression: string): Promise<T>;
 
+  /** Single-hop event-driven submission & push streaming (Extension v2 fast path) */
+  submitAndStream?(
+    handle: SessionHandle,
+    options: {
+      readonly platform: string;
+      readonly prompt: string;
+      readonly timeoutMs: number;
+      readonly submitAckTimeoutMs?: number;
+      readonly prevTurnCount: number;
+      readonly prevLastHash: string;
+      readonly files?: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly base64: string }>;
+      readonly onDelta?: (deltaText: string) => void;
+      readonly onPhase?: (phase: string) => void;
+    },
+  ): Promise<{
+    readonly answerMarkdown: string;
+    readonly codeBlocks: Array<{ language: string; code: string }>;
+    readonly threadUrl: string;
+    readonly turnCount: number;
+    readonly turnHash: string;
+    readonly truncated: boolean;
+  }>;
+
   /** Atomic text injection that does not trigger premature Enter submissions */
   fillText(handle: SessionHandle, selector: string, text: string): Promise<void>;
   click(handle: SessionHandle, selector: string): Promise<void>;
@@ -66,7 +89,7 @@ export interface BrowserPort {
   downloadFile?(handle: SessionHandle, url: string): Promise<Buffer>;
 
   /** Creates a new browser tab navigating to the given URL */
-  createTab?(url: string): Promise<TabDescriptor>;
+  createTab?(url: string, options?: { readonly clientId?: string }): Promise<TabDescriptor>;
 
   /** Closes a specific tab target cleanly */
   closeTab?(targetId: string): Promise<void>;

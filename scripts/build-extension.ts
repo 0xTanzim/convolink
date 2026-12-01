@@ -13,18 +13,17 @@ export interface BuildResult {
   readonly buildId?: string;
   readonly outDir: string;
   readonly zipPath?: string;
+  readonly xpiPath?: string;
   readonly versionedZipPath?: string;
   readonly version?: string;
   readonly error?: string;
 }
 
 const ROOT_DIR = path.resolve(import.meta.dir, "..");
-
-/** A reload is only meaningful if the running bundle can prove which build it is. */
-export function createBuildId(now = Date.now()): string {
-  return now.toString(36);
-}
 const EXT_ROOT = path.join(ROOT_DIR, "extensions/convolink-companion");
+const CHROME_MANIFEST_KEY =
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvUSyN7sqFUCpq/50vu0IY4XA1v4WtLQUyqLWHVRTOV3AUgoB2cVbNR3VIs/foFJQreKnks1xEXeCt4aLu9uGjNP0EE0j2kktRrhqudgjI2Jk6L7Ok4zqHjVW1BrwBds+Qo0ds+hfIdrwZMS5/wiCTJ1IFQ+l/vVV8riJPJ5EHBipjSlVFRR/ZMKB/AtNs8oHxzrO2BHHlbxZtP6q6/AqZ4lnuZ7MC1Pk14hTAjgFrXhLZDGl3vwDO5RDJatZZ1zNN+ofJtHnRx8ByC+wOnwKj99zbuNAeAFBU39BjFqWGokewnpFqzYKMfhS/PeKAwoEVFhMGuucH85ECwWjTWo+UwIDAQAB";
+
 const AI_HOSTS = [
   "https://chatgpt.com/*",
   "https://chat.deepseek.com/*",
@@ -32,27 +31,48 @@ const AI_HOSTS = [
   "https://claude.ai/*",
 ];
 
+export function createBuildId(now = Date.now()): string {
+  return now.toString(36);
+}
+
 export function getProjectVersion(): string {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf-8")) as { version?: string };
     if (pkg.version) return pkg.version;
   } catch {}
-  return "1.0.0";
+  return "2.0.0";
+}
+
+export function toManifestVersion(semver: string): string {
+  const clean = semver.replace(/^v/, "").trim();
+  const [core, pre] = clean.split("-");
+  const parts = (core || "2.0.0").split(".").slice(0, 3).map((n) => parseInt(n, 10) || 0);
+  if (!pre) return `${parts[0] ?? 2}.${parts[1] ?? 0}.${parts[2] ?? 0}`;
+  const preNum = parseInt(pre.match(/\d+/)?.[0] ?? "1", 10) || 1;
+  return `${parts[0] ?? 2}.${parts[1] ?? 0}.${parts[2] ?? 0}.${preNum}`;
 }
 
 export function buildManifest(target: "chrome" | "firefox", version: string): Record<string, unknown> {
+  const manifestVersion = toManifestVersion(version);
   return {
     manifest_version: 3,
     name: "ConvoLink Companion",
-    version,
-    description: "Zero-flag intelligence & context bridge for ConvoLink and local AI agents.",
-    // chrome.debugger is Chromium-only; Firefox uses a different protocol and
-    // would reject the manifest outright.
+    version: manifestVersion,
+    ...(target === "chrome" && manifestVersion !== version ? { version_name: version } : {}),
+    description: "Event-driven intelligence & context bridge for ConvoLink and local AI agents.",
+    ...(target === "chrome" ? { key: CHROME_MANIFEST_KEY } : {}),
     permissions:
       target === "chrome"
-        ? ["tabs", "storage", "alarms", "scripting", "debugger", "activeTab"]
-        : ["tabs", "storage", "alarms", "scripting", "activeTab"],
+        ? ["tabs", "storage", "alarms", "scripting", "debugger", "activeTab", "nativeMessaging", "sidePanel"]
+        : ["tabs", "storage", "alarms", "scripting", "activeTab", "nativeMessaging"],
     host_permissions: AI_HOSTS,
+    content_scripts: [
+      {
+        matches: AI_HOSTS,
+        js: ["content-engine.js"],
+        run_at: "document_idle",
+      },
+    ],
     background:
       target === "firefox"
         ? { scripts: ["background.js"], type: "module" }
@@ -61,9 +81,12 @@ export function buildManifest(target: "chrome" | "firefox", version: string): Re
       default_popup: "popup.html",
       default_title: "ConvoLink Companion",
     },
-    ...(target === "firefox"
-      ? { browser_specific_settings: { gecko: { id: "companion@convolink.local", strict_min_version: "109.0" } } }
-      : {}),
+    ...(target === "chrome"
+      ? { side_panel: { default_path: "sidepanel.html" } }
+      : {
+          sidebar_action: { default_panel: "sidepanel.html", default_title: "ConvoLink Mentor" },
+          browser_specific_settings: { gecko: { id: "companion@convolink.local", strict_min_version: "109.0" } },
+        }),
   };
 }
 
@@ -84,7 +107,9 @@ export async function buildExtension(options: BuildOptions): Promise<BuildResult
     fs.mkdirSync(outDir, { recursive: true });
 
     await bundle(path.join(EXT_ROOT, "entrypoints/background.ts"), outDir, "background.js");
+    await bundle(path.join(EXT_ROOT, "entrypoints/content/content-engine.ts"), outDir, "content-engine.js");
     await bundle(path.join(EXT_ROOT, "entrypoints/popup/main.ts"), outDir, "popup.js");
+    await bundle(path.join(EXT_ROOT, "entrypoints/sidepanel/main.ts"), outDir, "sidepanel.js");
 
     const buildId = createBuildId();
     fs.writeFileSync(
@@ -96,9 +121,16 @@ export async function buildExtension(options: BuildOptions): Promise<BuildResult
       .readFileSync(path.join(EXT_ROOT, "entrypoints/popup/index.html"), "utf-8")
       .replace(/src=["']\.\/main\.ts["']/, 'src="./popup.js"');
     fs.writeFileSync(path.join(outDir, "popup.html"), popupHtml, "utf-8");
+
+    const sidepanelHtml = fs
+      .readFileSync(path.join(EXT_ROOT, "entrypoints/sidepanel/index.html"), "utf-8")
+      .replace(/src=["']\.\/main\.ts["']/, 'src="./sidepanel.js"');
+    fs.writeFileSync(path.join(outDir, "sidepanel.html"), sidepanelHtml, "utf-8");
+
     fs.writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(buildManifest(target, version), null, 2), "utf-8");
 
     let zipPath: string | undefined;
+    let xpiPath: string | undefined;
     let versionedZipPath: string | undefined;
     if (options.zip) {
       const parentDir = path.dirname(outDir);
@@ -107,8 +139,6 @@ export async function buildExtension(options: BuildOptions): Promise<BuildResult
       for (const archive of [zipPath, versionedZipPath]) {
         if (fs.existsSync(archive)) fs.unlinkSync(archive);
       }
-      // CI attaches every *.zip in this directory to the release, so an archive
-      // from an earlier version would be published as part of the new one.
       for (const entry of fs.readdirSync(parentDir)) {
         if (entry.startsWith(`convolink-companion-${target}-v`) && entry.endsWith(".zip")) {
           fs.unlinkSync(path.join(parentDir, entry));
@@ -119,9 +149,13 @@ export async function buildExtension(options: BuildOptions): Promise<BuildResult
         return { success: false, outDir, error: `Zip creation failed: ${zipProc.stderr.toString()}` };
       }
       fs.copyFileSync(zipPath, versionedZipPath);
+      if (target === "firefox") {
+        xpiPath = path.join(parentDir, "convolink-companion-firefox.xpi");
+        fs.copyFileSync(zipPath, xpiPath);
+      }
     }
 
-    return { success: true, buildId, outDir, zipPath, versionedZipPath, version };
+    return { success: true, buildId, outDir, zipPath, xpiPath, versionedZipPath, version };
   } catch (error) {
     return { success: false, outDir, error: (error as Error).message };
   }
@@ -144,5 +178,6 @@ if (import.meta.main) {
     }
     console.log(`✅ [${current.toUpperCase()}] ${result.outDir}`);
     if (result.zipPath) console.log(`   📦 ${result.zipPath}`);
+    if (result.xpiPath) console.log(`   🦊 ${result.xpiPath}`);
   }
 }

@@ -59,8 +59,8 @@ describe("resolveSetup precedence", () => {
     const result = resolveSetup({ overrides: {}, project: { version: 1, browserId: "brave" }, user: null });
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.transport).toBe("raw-cdp");
-    expect(result.value.port).toBe(9222);
+    expect(result.value.transport).toBe("extension-bridge");
+    expect(result.value.port).toBe(9224);
   });
 
   it("reports a transport/browser mismatch instead of connecting", () => {
@@ -79,5 +79,18 @@ describe("resolveSetup precedence", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.port).toBe(9555);
+  });
+
+  it("does not inherit user port or profilePath when project switches transport/browser", () => {
+    const result = resolveSetup({
+      overrides: {},
+      project: { version: 2, default: { browserId: "chrome", transport: "extension-bridge", clientId: "ext-1" } },
+      user: { version: 1, browserId: "zen", transport: "firefox-bidi", port: 9223, profilePath: "/zen-prof" },
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.transport).toBe("extension-bridge");
+    expect(result.value.port).toBe(9224);
+    expect(result.value.profilePath).toBeUndefined();
   });
 });

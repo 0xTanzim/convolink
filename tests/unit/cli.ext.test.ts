@@ -61,7 +61,7 @@ describe("CLI Extension Operations (convo ext)", () => {
 
     try {
       const code = await handleExt(["unknown-cmd"]);
-      expect(code).toBe(1);
+      expect(code).toBe(2);
       expect(errors.some((e) => e.includes("Unknown ext command"))).toBe(true);
     } finally {
       console.error = origErr;

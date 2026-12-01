@@ -29,7 +29,19 @@ export class BrowserDiscoveryService {
     const home = os.homedir();
     const dirs: string[] = [];
     if (process.platform === "linux") {
-      dirs.push(...[".config/google-chrome", ".config/chromium", ".config/microsoft-edge", ".config/BraveSoftware/Brave-Browser", ".mozilla/firefox", ".config/zen", ".zen", ".config/convolink/chrome-profile"].map((p) => path.join(home, p)));
+      dirs.push(...[
+        ".config/google-chrome",
+        ".config/chromium",
+        ".config/microsoft-edge",
+        ".config/BraveSoftware/Brave-Browser",
+        ".mozilla/firefox",
+        "snap/firefox/common/.mozilla/firefox",
+        ".var/app/org.mozilla.firefox/.mozilla/firefox",
+        ".config/zen",
+        ".zen",
+        ".var/app/app.zen_browser.zen/.zen",
+        ".config/convolink/chrome-profile",
+      ].map((p) => path.join(home, p)));
     } else if (process.platform === "darwin") {
       dirs.push(...["Library/Application Support/Google/Chrome", "Library/Application Support/Microsoft Edge", "Library/Application Support/BraveSoftware/Brave-Browser", "Library/Application Support/Firefox", "Library/Application Support/zen", "Library/Application Support/Zen Browser", "Library/Application Support/convolink/chrome-profile"].map((p) => path.join(home, p)));
     } else if (process.platform === "win32") {

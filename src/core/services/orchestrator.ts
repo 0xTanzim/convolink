@@ -3,7 +3,7 @@ import type { PlatformId, PlatformPort } from "../ports/platform.port.js";
 import type { PolicyGatePort } from "../ports/policy.port.js";
 import type { ThreadStore, SearchResult, WorkspaceSinkPort } from "../ports/storage.port.js";
 import type { LockService } from "./lock.service.js";
-import type { ArtifactService } from "./artifact.service.js";
+import type { ResponseParserService } from "./response-parser.service.js";
 import type { SessionCheckpoint, StateJournalService } from "./journal.service.js";
 import type { CompareOptions, ComparisonReport } from "./comparison.types.js";
 import { TabManagerService } from "./tab-manager.service.js";
@@ -22,7 +22,7 @@ export class SessionOrchestrator {
   private readonly drivers: readonly PlatformPort[];
   private readonly lockService: LockService;
   private readonly policyGate: PolicyGatePort;
-  private readonly artifactService?: ArtifactService;
+  private readonly responseParser?: ResponseParserService;
   private readonly fileSink?: WorkspaceSinkPort;
   private readonly journalService?: StateJournalService;
   private readonly threadStore?: ThreadStore;
@@ -35,7 +35,7 @@ export class SessionOrchestrator {
     this.drivers = deps.drivers;
     this.lockService = deps.lockService;
     this.policyGate = deps.policyGate;
-    this.artifactService = deps.artifactService;
+    this.responseParser = deps.responseParser;
     this.fileSink = deps.fileSink;
     this.journalService = deps.journalService;
     this.threadStore = deps.threadStore;
@@ -52,7 +52,7 @@ export class SessionOrchestrator {
       lockService: this.lockService,
       policyGate: this.policyGate,
       tabManager: this.tabManager,
-      artifactService: this.artifactService,
+      responseParser: this.responseParser,
       fileSink: this.fileSink,
       journalService: this.journalService,
       threadStore: this.threadStore,
@@ -119,7 +119,20 @@ export class SessionOrchestrator {
     if (!this.threadStore) throw new Error("No ThreadStore configured");
     const thread = (await this.threadStore.listThreads()).find((t) => t.threadId === threadId);
     if (!thread) throw new TabNotFoundError(`thread:${threadId}`);
-    const turns = await this.threadStore.getTurns(threadId);
+    let turns = await this.threadStore.getTurns(threadId);
+    if (turns.length === 0) {
+      const tabs = await this.listTabs().catch(() => []);
+      const liveTab = tabs.find((t) => t.threadId === threadId || t.url === thread.url) ?? (await this.createTab(thread.url));
+      const driver = TabResolver.findDriver(liveTab.url, this.drivers);
+      if (driver) {
+        const handle = await this.browser.attach(liveTab.targetId);
+        try {
+          turns = (await driver.readThread(handle, this.browser)).turns;
+        } finally {
+          await this.browser.detach(handle).catch(() => {});
+        }
+      }
+    }
     return format === "json" ? ThreadExportService.formatJson(thread, turns) : ThreadExportService.formatMarkdown(thread, turns);
   }
 

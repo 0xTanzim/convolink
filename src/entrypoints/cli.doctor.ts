@@ -32,7 +32,7 @@ export async function buildCapabilities(input: CapabilityInput): Promise<Capabil
           id: "config",
           state: "fail",
           detail: "no browser configured for this project",
-          remediation: "convo setup",
+          remediation: "convo init",
         },
   );
 
@@ -44,7 +44,7 @@ export async function buildCapabilities(input: CapabilityInput): Promise<Capabil
           id: "browser-binary",
           state: "fail",
           detail: "browser executable not found",
-          remediation: "convo setup",
+          remediation: "convo init",
         },
   );
 

@@ -2,6 +2,7 @@ import type { BrowserPort, SessionHandle } from "../../core/ports/browser.port.j
 import type {
   PlatformPort,
   PlatformId,
+  PlatformStaticCapabilities,
   SelectorResolution,
   ConversationTurn,
   ToggleOptions,
@@ -18,6 +19,16 @@ import { getClaudeResolveSelectorsExpr, getClaudeReadThreadExpr, getClaudeFinger
 
 export class ClaudeDriver implements PlatformPort {
   public readonly id: PlatformId = "claude";
+
+  public capabilities(): PlatformStaticCapabilities {
+    return {
+      deepThink: true,
+      webSearch: true,
+      deepResearch: true,
+      canvas: true,
+      modelTiers: ["fast", "thinking", "pro"],
+    };
+  }
 
   public matchesUrl(url: string): boolean { return url.includes("claude.ai"); }
   public getBaseUrl(): string { return "https://claude.ai/new"; }
@@ -41,10 +52,57 @@ export class ClaudeDriver implements PlatformPort {
   }
 
   public async applyToggles(handle: SessionHandle, browser: BrowserPort, toggles: ToggleOptions): Promise<void> {
-    if (toggles.think === undefined) return;
+    if (
+      toggles.think === undefined &&
+      toggles.search === undefined &&
+      toggles.deepResearch === undefined &&
+      toggles.tier === undefined
+    ) {
+      return;
+    }
+    const wantedTier =
+      toggles.tier === "pro" ? "Opus" :
+      toggles.tier === "fast" ? "Haiku" :
+      toggles.tier === "thinking" ? "Sonnet" : "";
+    const wantedTools: string[] = [];
+    if (toggles.deepResearch) wantedTools.push("Research");
+    else if (toggles.search) wantedTools.push("Web search");
+
+    const contract = JSON.stringify({
+      platform: "claude",
+      tier: wantedTier,
+      tools: wantedTools,
+      think: toggles.think,
+      search: toggles.search,
+      deepResearch: toggles.deepResearch,
+    });
     const expr = `(() => {
-      const btn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').toLowerCase().includes('thinking'));
-      if (btn) btn.click();
+      /* convolink:mode_toggles ${contract} */
+      if (${JSON.stringify(wantedTier)}) {
+        const picker = document.querySelector('button[data-testid="model-selector-dropdown"], button[aria-label*="Model" i]');
+        if (picker && !(picker.innerText || '').includes(${JSON.stringify(wantedTier)})) {
+          picker.click();
+          const opt = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], button'))
+            .find(el => (el.innerText || '').includes(${JSON.stringify(wantedTier)}));
+          if (opt) opt.click();
+        }
+      }
+      if (${toggles.think !== undefined}) {
+        const btn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').toLowerCase().includes('thinking'));
+        if (btn) {
+          const isOn = btn.getAttribute('aria-pressed') === 'true' || btn.getAttribute('data-state') === 'checked';
+          if (isOn !== ${Boolean(toggles.think)}) btn.click();
+        }
+      }
+      if (${JSON.stringify(wantedTools)}.length > 0) {
+        const plusBtn = document.querySelector('button[aria-label*="Add" i], button[data-testid="input-menu-plus"]');
+        if (plusBtn) plusBtn.click();
+        for (const label of ${JSON.stringify(wantedTools)}) {
+          const item = Array.from(document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], button'))
+            .find(el => (el.innerText || '').toLowerCase().includes(label.toLowerCase()));
+          if (item) item.click();
+        }
+      }
     })()`;
     await browser.evaluate(handle, expr);
   }

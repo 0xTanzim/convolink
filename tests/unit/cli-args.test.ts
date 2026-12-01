@@ -24,35 +24,25 @@ describe("CLI Argument Parser (parseAskArgs & parseCompareArgs)", () => {
     expect(resTargetId.targetId).toBe("tab-103");
   });
 
-  it("parses -o and --out-dir aliases in ask and compare", () => {
-    const askRes = parseAskArgs(["-o", "./custom-artifacts", "run"]);
-    expect(askRes.outDir).toBe("./custom-artifacts");
+  it("parses --files in ask and compare", () => {
+    const askRes = parseAskArgs(["--files", "src/a.ts:1-10,src/b.ts", "run"]);
+    expect(askRes.files).toEqual(["src/a.ts:1-10", "src/b.ts"]);
 
-    const askCamel = parseAskArgs(["--outDir", "./custom-artifacts", "run"]);
-    expect(askCamel.outDir).toBe("./custom-artifacts");
-
-    const compareRes = parseCompareArgs(["-o", "./cmp-artifacts", "compare models"]);
-    expect(compareRes.outDir).toBe("./cmp-artifacts");
-
-    const compareLong = parseCompareArgs(["--out-dir", "./cmp-long", "compare models"]);
-    expect(compareLong.outDir).toBe("./cmp-long");
-
-    const compareCamel = parseCompareArgs(["--outDir", "./cmp-camel", "compare models"]);
-    expect(compareCamel.outDir).toBe("./cmp-camel");
+    const compareRes = parseCompareArgs(["--files", "src/a.ts", "compare models"]);
+    expect(compareRes.files).toEqual(["src/a.ts"]);
   });
 
   it("parses boolean flags without treating them as prompt words", () => {
     const res = parseAskArgs([
-      "-w", "-n", "--think", "--search", "-p", "deepseek", "-t", "tab-99", "-o", "./out", "Write quicksort"
+      "-n", "--think", "--search", "-p", "deepseek", "-t", "tab-99", "--files", "src/a.ts", "Review quicksort"
     ]);
-    expect(res.writeFiles).toBe(true);
     expect(res.newChat).toBe(true);
     expect(res.toggles.think).toBe(true);
     expect(res.toggles.search).toBe(true);
     expect(res.platform).toBe("deepseek");
     expect(res.targetId).toBe("tab-99");
-    expect(res.outDir).toBe("./out");
-    expect(res.prompt).toBe("Write quicksort");
+    expect(res.files).toEqual(["src/a.ts"]);
+    expect(res.prompt).toBe("Review quicksort");
   });
 
   it("defaults launch to false and only enables it when --launch is explicitly provided", () => {

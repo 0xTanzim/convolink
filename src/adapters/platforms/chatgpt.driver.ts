@@ -1,7 +1,7 @@
 import type { BrowserPort, SessionHandle } from "../../core/ports/browser.port.js";
 import type {
   CanvasDocument, CompletionResult, ContinuationTrigger, ConversationTurn,
-  PlatformId, PlatformPort, SelectorResolution, ToggleOptions, TurnFingerprint,
+  PlatformId, PlatformPort, PlatformStaticCapabilities, SelectorResolution, ToggleOptions, TurnFingerprint,
 } from "../../core/ports/platform.port.js";
 import { TimeoutError, AuthChallengeError } from "../../core/errors/bridge-errors.js";
 import { buildStatusProbeExpr } from "./page-events.js";
@@ -18,6 +18,16 @@ import {
 
 export class ChatGPTDriver implements PlatformPort {
   public readonly id: PlatformId = "chatgpt";
+
+  public capabilities(): PlatformStaticCapabilities {
+    return {
+      deepThink: true,
+      webSearch: true,
+      deepResearch: true,
+      canvas: true,
+      modelTiers: ["auto", "fast", "thinking", "pro"],
+    };
+  }
 
   public getBaseUrl(): string { return "https://chatgpt.com/"; }
   public matchesUrl(url: string): boolean { return url.includes("chatgpt.com") || url.includes("chat.openai.com"); }
@@ -44,10 +54,63 @@ export class ChatGPTDriver implements PlatformPort {
   }
 
   public async applyToggles(handle: SessionHandle, browser: BrowserPort, toggles: ToggleOptions): Promise<void> {
-    if (toggles.think === undefined) return;
+    if (
+      toggles.think === undefined &&
+      toggles.search === undefined &&
+      toggles.deepResearch === undefined &&
+      toggles.canvas === undefined &&
+      toggles.tier === undefined
+    ) {
+      return;
+    }
+    const wantedTools: string[] = [];
+    if (toggles.deepResearch) wantedTools.push("Deep research", "Deep Research");
+    else if (toggles.search) wantedTools.push("Web search", "Search");
+    if (toggles.canvas) wantedTools.push("Canvas");
+    const wantedTier =
+      toggles.tier === "pro" ? "Pro" :
+      toggles.tier === "thinking" || toggles.think ? "Thinking" :
+      toggles.tier === "fast" ? "Instant" :
+      toggles.tier === "auto" ? "Auto" : "";
+
+    const contract = JSON.stringify({
+      platform: "chatgpt",
+      tier: wantedTier,
+      tools: wantedTools,
+      think: toggles.think,
+      search: toggles.search,
+      deepResearch: toggles.deepResearch,
+      canvas: toggles.canvas,
+    });
     const expr = `(() => {
-      const b = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').trim() === 'Think');
-      if (b) b.click();
+      /* convolink:mode_toggles ${contract} */
+      const isActive = (el) => el.getAttribute('aria-pressed') === 'true' || el.getAttribute('data-state') === 'checked' || el.getAttribute('data-state') === 'on';
+      if (${JSON.stringify(wantedTier)}) {
+        const picker = document.querySelector('[data-testid="model-switcher-dropdown-button"], button[aria-label*="Model selector" i]');
+        if (picker && !(picker.innerText || '').includes(${JSON.stringify(wantedTier)})) {
+          picker.click();
+          const opt = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], button'))
+            .find(el => (el.innerText || '').trim().startsWith(${JSON.stringify(wantedTier)}));
+          if (opt) opt.click();
+        }
+      }
+      const directThink = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').trim() === 'Think');
+      if (directThink && ${toggles.think !== undefined} && isActive(directThink) !== ${Boolean(toggles.think)}) {
+        directThink.click();
+      }
+      const toolsWanted = ${JSON.stringify(wantedTools)};
+      if (toolsWanted.length > 0) {
+        const already = toolsWanted.some(label => Array.from(document.querySelectorAll('button[aria-pressed="true"], [data-testid*="tool-pill"]')).some(b => (b.innerText || '').includes(label)));
+        if (!already) {
+          const plusBtn = document.querySelector('button[data-testid="composer-plus-btn"], button[aria-label*="Add files" i], button[aria-label*="Tools" i]');
+          if (plusBtn) plusBtn.click();
+          for (const label of toolsWanted) {
+            const item = Array.from(document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], button'))
+              .find(el => (el.innerText || '').toLowerCase().includes(label.toLowerCase()));
+            if (item) { item.click(); break; }
+          }
+        }
+      }
     })()`;
     await browser.evaluate(handle, expr);
   }

@@ -1,7 +1,7 @@
-import type { PlatformId, ConversationTurn } from "../ports/platform.port.js";
+import type { PlatformId, ConversationTurn, ToggleOptions } from "../ports/platform.port.js";
 import type { ThreadTarget } from "./setup/thread-target.js";
 import type { DiscoveredTab } from "./orchestrator.types.js";
-import type { ExtractedArtifact } from "./artifact.service.js";
+import type { AdvisorySnippet } from "./response-parser.service.js";
 
 export type ExecutionScheduleMode = "parallel" | "sequential";
 
@@ -11,7 +11,7 @@ export interface ModelExecutionResult {
   readonly status: "success" | "failed" | "timeout";
   readonly elapsedMs: number;
   readonly turn?: ConversationTurn;
-  readonly artifacts?: readonly ExtractedArtifact[];
+  readonly snippets?: readonly AdvisorySnippet[];
   readonly error?: string;
 }
 
@@ -20,7 +20,7 @@ export interface ArbitrationResult {
   readonly status: "success" | "failed" | "timeout";
   readonly elapsedMs: number;
   readonly turn?: ConversationTurn;
-  readonly artifacts?: readonly ExtractedArtifact[];
+  readonly snippets?: readonly AdvisorySnippet[];
   readonly error?: string;
 }
 
@@ -51,11 +51,11 @@ export interface CompareOptions {
   readonly platforms?: PlatformId[];
   readonly timeoutMs?: number;
   readonly mode?: ExecutionScheduleMode;
-  readonly outDir?: string;
   readonly autoSpawn?: boolean;
   readonly arbitrate?: boolean;
   readonly arbiter?: PlatformId;
   /** Per-platform conversation URLs; each one is explicitly user-named. */
   readonly threads?: Partial<Record<PlatformId, ThreadTarget>>;
   readonly continueThreads?: boolean;
+  readonly toggles?: ToggleOptions;
 }

@@ -18,6 +18,8 @@ export interface ExtensionApi {
   runtime: {
     getManifest(): { version: string };
     getURL(path: string): string;
+    getBrowserInfo?(): Promise<{ name?: string; vendor?: string; version?: string; buildID?: string }>;
+    sendNativeMessage?(application: string, message: JsonRecord): Promise<JsonRecord>;
     onStartup: { addListener(listener: () => void): void };
     onInstalled: { addListener(listener: () => void): void };
     onMessage: {
@@ -42,6 +44,8 @@ export interface ExtensionApi {
     update(tabId: number, options: JsonRecord): Promise<ExtensionTab>;
     duplicate(tabId: number): Promise<ExtensionTab>;
     captureVisibleTab(windowId: number, options?: JsonRecord): Promise<string>;
+    sendMessage?(tabId: number, message: JsonRecord): Promise<JsonRecord>;
+    onUpdated?: { addListener(listener: (tabId: number, changeInfo: { status?: string }, tab: ExtensionTab) => void): void };
     onRemoved: { addListener(listener: (tabId: number) => void): void };
   };
   windows: {

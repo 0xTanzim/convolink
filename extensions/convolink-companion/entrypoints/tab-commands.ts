@@ -63,19 +63,24 @@ export async function handleTabCommand(
         }
       }
       await ctx.saveOwnedTabs();
+      const effectiveUrl = (tab: { url?: string; pendingUrl?: string }) =>
+        tab.url && tab.url !== "about:blank" ? tab.url : (tab.pendingUrl || tab.url || "");
       ctx.sendResult(
         id,
         tabs
-          .filter((tab) => tab.id !== undefined && Boolean(platformForUrl(tab.url || "")))
-          .map((tab) => ({
-            tabId: tab.id,
-            title: tab.title || "Untitled AI Tab",
-            url: tab.url,
-            windowId: tab.windowId,
-            active: Boolean(tab.active),
-            owned: ownership.has(Number(tab.id)),
-            platform: platformForUrl(tab.url || ""),
-          })),
+          .filter((tab) => tab.id !== undefined && Boolean(platformForUrl(effectiveUrl(tab as { url?: string; pendingUrl?: string }))))
+          .map((tab) => {
+            const url = effectiveUrl(tab as { url?: string; pendingUrl?: string });
+            return {
+              tabId: tab.id,
+              title: tab.title || "Untitled AI Tab",
+              url,
+              windowId: tab.windowId,
+              active: Boolean(tab.active),
+              owned: ownership.has(Number(tab.id)),
+              platform: platformForUrl(url),
+            };
+          }),
       );
       return;
     }
@@ -94,18 +99,25 @@ export async function handleTabCommand(
     }
     case "ACTIVATE_TAB":
     case "BRING_TO_FRONT": {
+      await api.tabs.update(targetId, { autoDiscardable: false } as never).catch(() => undefined);
       const windowId = await focusTab(api, targetId);
       ctx.sendResult(id, { active: true, windowId });
       return;
     }
     case "CREATE_TAB": {
-      const url = String(message.url);
+      const url = String(message.url || "").trim();
+      if (!url || url === "about:blank" || (!url.startsWith("https://") && !url.startsWith("http://"))) {
+        ctx.sendError(id, "invalid-argument", `Refusing to create blank or invalid tab URL: '${url}'`, false);
+        return;
+      }
       const tab = await api.tabs.create({ url, active: message.active === true });
       if (tab.id !== undefined) {
+        await api.tabs.update(tab.id, { autoDiscardable: false } as never).catch(() => undefined);
         ownership.add(tab.id);
         await ctx.saveOwnedTabs();
       }
-      ctx.sendResult(id, { tabId: tab.id, title: tab.title || "", url: tab.url || url, owned: true });
+      const finalUrl = tab.url && tab.url !== "about:blank" ? tab.url : url;
+      ctx.sendResult(id, { tabId: tab.id, title: tab.title || "", url: finalUrl, owned: true });
       return;
     }
     case "CLOSE_TAB": {

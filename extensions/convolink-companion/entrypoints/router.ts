@@ -21,6 +21,7 @@ import {
   statusOp,
 } from "./operations.js";
 import {
+  applyModeAndTogglesOp,
   applyTogglesOp,
   diagnoseOp,
   triggerContinuationOp,
@@ -33,7 +34,7 @@ import {
   typeTextOp,
   waitForSelectorOp,
 } from "./page-actions.js";
-import { sendTrustedKey, sendTrustedText } from "./trusted-input.js";
+import { sendTrustedKey, sendTrustedText, wakeBackgroundTabCdp } from "./trusted-input.js";
 
 export interface RouterContext {
   readonly api: ExtensionApi;
@@ -44,6 +45,22 @@ export interface RouterContext {
   readonly sendResult: (id: number, result: unknown) => void;
   readonly sendError: (id: number, code: string, message: string, retryable?: boolean) => void;
   buildId: string;
+}
+
+export async function sendToTabContent(
+  api: ExtensionApi,
+  tabId: number,
+  message: JsonRecord,
+): Promise<JsonRecord> {
+  if (!api.tabs.sendMessage) throw new Error("tabs.sendMessage unavailable");
+  try {
+    return await api.tabs.sendMessage(tabId, message);
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    if (!text.includes("Receiving end") && !text.includes("Could not establish connection") && !text.includes("Extension context invalidated")) throw err;
+    await api.scripting.executeScript({ target: { tabId }, files: ["content-engine.js"] });
+    return await api.tabs.sendMessage(tabId, message);
+  }
 }
 
 export async function handleCommand(message: JsonRecord & { id: number; type: string }, ctx: RouterContext): Promise<void> {
@@ -67,8 +84,47 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
     }
     switch (type) {
       case "PING":
-        ctx.sendResult(id, { pong: true, version: api.runtime.getManifest().version, protocol: 2, buildId: ctx.buildId });
+        ctx.sendResult(id, { pong: true, version: api.runtime.getManifest().version, protocol: 3, buildId: ctx.buildId });
         return;
+
+      case "RELOAD_EXTENSION":
+        ctx.sendResult(id, { ok: true, reloading: true });
+        setTimeout(() => api.runtime.reload(), 50);
+        return;
+
+      case "PROBE_AUTH": {
+        const res = await sendToTabContent(api, targetId, { type: "PROBE_AUTH", platform }).catch(() => ({ authState: "unknown" }));
+        ctx.sendResult(id, res);
+        return;
+      }
+
+      case "SUBMIT_AND_STREAM": {
+        const res = await sendToTabContent(api, targetId, {
+          type: "SUBMIT_AND_STREAM",
+          requestId: id,
+          platform,
+          prompt: message.prompt,
+          timeoutMs: message.timeoutMs,
+          prevTurnCount: message.prevTurnCount,
+          prevLastHash: message.prevLastHash,
+          files: message.files,
+        });
+        ctx.sendResult(id, res);
+        return;
+      }
+
+      case "CONTINUE_TURN": {
+        const res = await sendToTabContent(api, targetId, { type: "CONTINUE_TURN", platform }).catch(() => ({ ok: false }));
+        ctx.sendResult(id, res);
+        return;
+      }
+
+      case "PIN_MENTOR_TAB": {
+        ownership.add(targetId);
+        await ctx.saveOwnedTabs();
+        ctx.sendResult(id, { ok: true, targetId });
+        return;
+      }
 
       case "GET_URL":
         ctx.sendResult(id, await ctx.runInTab(targetId, getUrlOp, []));
@@ -127,7 +183,10 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
         } catch {
           windowState = null;
         }
-        ctx.sendResult(id, { ...result, windowState, buildId: ctx.buildId });
+        const webMcpAvailable = await ctx
+          .runInTab(targetId, () => typeof (document as unknown as { modelContext?: unknown }).modelContext !== "undefined", [])
+          .catch(() => false);
+        ctx.sendResult(id, { ...result, windowState, buildId: ctx.buildId, webMcpAvailable });
         return;
       }
 
@@ -205,17 +264,23 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
         ctx.sendResult(id, { ok: true });
         return;
 
-      case "PROBE_CONTINUATION":
-        ctx.sendResult(id, { hasContinuation: false, triggerSelector: null });
+      case "PROBE_CONTINUATION": {
+        const res = await sendToTabContent(api, targetId, { type: "CONTINUE_TURN", platform }).catch(() => ({ found: false }));
+        ctx.sendResult(id, { hasContinuation: Boolean(res?.found), triggerSelector: null });
         return;
+      }
 
-      case "PROBE_DOWNLOADS":
-        ctx.sendResult(id, []);
+      case "PROBE_DOWNLOADS": {
+        const res = await sendToTabContent(api, targetId, { type: "PROBE_DOWNLOADS", platform }).catch(() => ({ downloads: [] }));
+        ctx.sendResult(id, res?.downloads ?? []);
         return;
+      }
 
-      case "INSPECT_CANVAS":
-        ctx.sendResult(id, null);
+      case "INSPECT_CANVAS": {
+        const res = await sendToTabContent(api, targetId, { type: "INSPECT_CANVAS", platform }).catch(() => ({ canvas: null }));
+        ctx.sendResult(id, res?.canvas ?? null);
         return;
+      }
 
       case "START_NEW_CHAT": {
         const result = objectResult("START_NEW_CHAT", await ctx.runInTab(targetId, startNewChatOp, [String(message.baseUrl || "")]));
@@ -256,6 +321,28 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
           await ctx.runInTab(targetId, applyTogglesOp, [selector, selectedClass, toggles]),
         );
         ctx.sendResult(id, result);
+        return;
+      }
+
+      case "APPLY_MODE_AND_TOGGLES": {
+        const payload = {
+          platform: typeof message.platform === "string" ? message.platform : undefined,
+          tier: typeof message.tier === "string" ? message.tier : undefined,
+          tools: Array.isArray(message.tools) ? (message.tools as string[]) : [],
+          think: typeof message.think === "boolean" ? message.think : undefined,
+          search: typeof message.search === "boolean" ? message.search : undefined,
+        };
+        const result = objectResult(
+          "APPLY_MODE_AND_TOGGLES",
+          await ctx.runInTab(targetId, applyModeAndTogglesOp, [payload]),
+        );
+        ctx.sendResult(id, result);
+        return;
+      }
+
+      case "WAKE_BACKGROUND_TAB": {
+        await wakeBackgroundTabCdp(api, targetId);
+        ctx.sendResult(id, { ok: true, mode: "cdp-zero-focus" });
         return;
       }
 

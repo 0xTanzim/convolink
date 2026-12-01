@@ -14,6 +14,7 @@ export interface BridgeDaemonOptions {
   readonly socketPath?: string;
   readonly pidPath?: string;
   readonly extensionPort?: number;
+  readonly resolveOrchestrator?: (cwd?: string) => Promise<SessionOrchestrator>;
 }
 
 export class BridgeDaemonService {
@@ -21,16 +22,19 @@ export class BridgeDaemonService {
   private readonly socketPath: string;
   private readonly pidPath: string;
   private readonly extensionPort?: number;
+  private readonly resolveOrchestrator?: (cwd?: string) => Promise<SessionOrchestrator>;
   private extAdapter: ExtensionBridgeAdapter | null = null;
   private server: net.Server | null = null;
   private readonly activeSockets = new Set<net.Socket>();
   private isStopping = false;
+  private isRestarting = false;
 
   constructor(options: BridgeDaemonOptions) {
     this.orchestrator = options.orchestrator;
     this.socketPath = options.socketPath ?? HostEnv.getSocketPath();
     this.pidPath = options.pidPath ?? HostEnv.getDaemonPidPath();
     this.extensionPort = options.extensionPort !== undefined ? options.extensionPort : 9224;
+    this.resolveOrchestrator = options.resolveOrchestrator;
   }
 
   public async start(): Promise<void> {
@@ -91,25 +95,62 @@ export class BridgeDaemonService {
     }
 
     try {
-      const result = await this.dispatch(req.command, req.payload);
-      socket.write(JSON.stringify({ id: req.id, ok: true, result }) + "\n");
+      const emitEvent = (event: string, data: unknown) => {
+        if (req.stream) {
+          socket.write(JSON.stringify({ id: req.id, type: "event", event, data }) + "\n");
+        }
+      };
+      const result = await this.dispatch(req.command, req.payload, emitEvent, req.cwd);
+      socket.write(JSON.stringify({ id: req.id, type: "result", ok: true, exitCode: 0, result }) + "\n");
       if (req.command === "stop") {
+        const restarting = Boolean((req.payload as { restarting?: boolean } | undefined)?.restarting);
+        this.isRestarting = restarting;
         setTimeout(() => this.stop(), 50);
       }
     } catch (err: unknown) {
       const failure = toConvoError(err);
-      socket.write(JSON.stringify({ id: req.id, ok: false, error: failure.message, code: failure.code }) + "\n");
+      socket.write(
+        JSON.stringify({
+          id: req.id,
+          type: "result",
+          ok: false,
+          exitCode: failure.exitCode,
+          error: failure.message,
+          code: failure.code,
+          remediation: failure.remediation,
+          ...(failure.elicitation ? { elicitation: failure.elicitation } : {}),
+        }) + "\n",
+      );
     }
   }
 
-  private async dispatch(command: IpcCommand, payload?: Record<string, unknown>): Promise<unknown> {
+  private async dispatch(
+    command: IpcCommand,
+    payload?: Record<string, unknown>,
+    emitEvent?: (event: string, data: unknown) => void,
+    cwd?: string,
+  ): Promise<unknown> {
+    const orchestrator =
+      cwd && this.resolveOrchestrator && command !== "ping" && command !== "stop"
+        ? await this.resolveOrchestrator(cwd).catch(() => this.orchestrator)
+        : this.orchestrator;
     switch (command) {
       case "ping":
         return "pong";
       case "doctor":
-        return this.orchestrator.doctor();
+        return orchestrator.doctor();
       case "list":
-        return this.orchestrator.listTabs();
+        return orchestrator.listTabs();
+      case "context": {
+        const { SessionPointerAdapter } = await import("../storage/session-pointer.adapter.js");
+        const { ContextCompilerService } = await import("../../core/services/context-compiler.service.js");
+        const { DiscussionSessionService } = await import("../../core/services/discussion-session.service.js");
+        const { WorkspaceFileSinkAdapter } = await import("../storage/workspace-sink.adapter.js");
+        const svc = new DiscussionSessionService(new SessionPointerAdapter(), new ContextCompilerService(), new WorkspaceFileSinkAdapter());
+        const session = typeof payload?.session === "string" ? payload.session : undefined;
+        return { compact: await svc.buildCompactContext(cwd, session) };
+      }
+      case "discuss":
       case "ask": {
         const p = (payload ?? {}) as Record<string, any>;
         const toggles = (p.toggles || p.deepSearch !== undefined || p.deepThink !== undefined)
@@ -119,12 +160,17 @@ export class BridgeDaemonService {
           const parsed = parseThreadUrl(String(p.threadUrl));
           if (parsed.ok) thread = parsed.target;
         }
-        return this.orchestrator.ask({
+        return orchestrator.ask({
           prompt: String(p.prompt ?? ""), platform: p.platform, targetId: p.targetId ? String(p.targetId) : undefined,
           timeoutMs: p.timeoutMs ? Number(p.timeoutMs) : undefined, toggles, files: Array.isArray(p.files) ? p.files : undefined,
-          writeFiles: Boolean(p.writeFiles), outDir: p.outDir ? String(p.outDir) : undefined,
           autoContinue: p.autoContinue !== false, newChat: Boolean(p.newChat), openTab: Boolean(p.openTab),
           ...(thread ? { thread } : {}),
+          ...(emitEvent ? {
+            progress: {
+              report: (ev) => emitEvent("progress", ev),
+              onDelta: (deltaText) => emitEvent("delta", { deltaText }),
+            },
+          } : {}),
         });
       }
       case "compare": {
@@ -137,9 +183,10 @@ export class BridgeDaemonService {
             for (const target of parsed.targets) threads[target.platform] = target;
           }
         }
-        return this.orchestrator.compare({
+        return orchestrator.compare({
           prompt: String(p.prompt ?? ""), platforms: Array.isArray(p.platforms) ? p.platforms : undefined,
-          arbitrate: Boolean(p.arbitrate), arbiter: p.arbiter, mode: p.mode, outDir: p.outDir,
+          arbitrate: Boolean(p.arbitrate), arbiter: p.arbiter, mode: p.mode,
+          ...(p.toggles ? { toggles: p.toggles } : {}),
           timeoutMs: p.timeoutMs ? Number(p.timeoutMs) : undefined,
           ...(threads ? { threads } : {}),
           continueThreads: Boolean(p.continueThreads),
@@ -147,15 +194,15 @@ export class BridgeDaemonService {
       }
       case "tab_new": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.createTab(String(p.target ?? "chatgpt"));
+        return orchestrator.createTab(String(p.target ?? "chatgpt"));
       }
       case "tab_close": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.closeTab(String(p.targetId));
+        return orchestrator.closeTab(String(p.targetId));
       }
       case "tab_focus": {
         const p = (payload ?? {}) as Record<string, any>;
-        const browser = this.orchestrator.getBrowser();
+        const browser = orchestrator.getBrowser();
         const handle = await browser.attach(String(p.targetId));
         try {
           await browser.bringToFront(handle);
@@ -166,32 +213,32 @@ export class BridgeDaemonService {
       }
       case "tab_back": {
         const p = (payload ?? {}) as Record<string, any>;
-        await this.orchestrator.goBack(p.targetId ? String(p.targetId) : undefined);
+        await orchestrator.goBack(p.targetId ? String(p.targetId) : undefined);
         return { ok: true };
       }
       case "tab_undo": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.undo(p.targetId ? String(p.targetId) : undefined);
+        return orchestrator.undo(p.targetId ? String(p.targetId) : undefined);
       }
       case "thread_resume": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.resumeThread(String(p.threadId));
+        return orchestrator.resumeThread(String(p.threadId));
       }
       case "thread_export": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.exportThread(String(p.threadId), p.format === "json" ? "json" : "markdown");
+        return orchestrator.exportThread(String(p.threadId), p.format === "json" ? "json" : "markdown");
       }
       case "thread_history": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.getHistory(p.targetId ? String(p.targetId) : undefined);
+        return orchestrator.getHistory(p.targetId ? String(p.targetId) : undefined);
       }
       case "ledger_search": {
         const p = (payload ?? {}) as Record<string, any>;
-        return this.orchestrator.searchLedger(String(p.query), p.limit ? Number(p.limit) : undefined);
+        return orchestrator.searchLedger(String(p.query), p.limit ? Number(p.limit) : undefined);
       }
       case "ext_exec": {
         const p = (payload ?? {}) as Record<string, any>;
-        const browser = this.orchestrator.getBrowser() as {
+        const browser = orchestrator.getBrowser() as {
           id?: string;
           rawCommand?: (type: string, payload?: Record<string, unknown>, targetId?: string) => Promise<unknown>;
         };
@@ -202,11 +249,11 @@ export class BridgeDaemonService {
       }
       case "eval": {
         const p = (payload ?? {}) as Record<string, any>;
-        const handle = await this.orchestrator.getBrowser().attach(String(p.targetId));
+        const handle = await orchestrator.getBrowser().attach(String(p.targetId));
         try {
-          return await this.orchestrator.getBrowser().evaluate(handle, String(p.expression));
+          return await orchestrator.getBrowser().evaluate(handle, String(p.expression));
         } finally {
-          await this.orchestrator.getBrowser().detach(handle);
+          await orchestrator.getBrowser().detach(handle);
         }
       }
       case "stop":
@@ -240,6 +287,12 @@ export class BridgeDaemonService {
   public async stop(): Promise<void> {
     if (this.isStopping) return;
     this.isStopping = true;
+    if (this.isRestarting) {
+      this.extAdapter?.broadcastRestarting(800);
+      const primary = this.orchestrator.getBrowser() as { broadcastRestarting?: (ms?: number) => void };
+      primary.broadcastRestarting?.(800);
+      await new Promise((r) => setTimeout(r, 80));
+    }
     for (const socket of this.activeSockets) {
       try { socket.destroy(); } catch {}
     }

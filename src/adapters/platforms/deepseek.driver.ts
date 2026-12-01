@@ -6,6 +6,7 @@ import type {
   DownloadLinkDescriptor,
   PlatformId,
   PlatformPort,
+  PlatformStaticCapabilities,
   SelectorResolution,
   ToggleOptions,
   TurnFingerprint,
@@ -19,9 +20,23 @@ import { DEEPSEEK_RESOLVE_SELECTORS_EXPR, getDeepSeekReadThreadExpr, getDeepSeek
 export class DeepSeekDriver implements PlatformPort {
   public readonly id: PlatformId = "deepseek";
 
+  public capabilities(): PlatformStaticCapabilities {
+    return {
+      deepThink: true,
+      webSearch: true,
+      deepResearch: false,
+      canvas: false,
+      modelTiers: ["fast", "pro"],
+      conflicts: ["deepthink+search"],
+    };
+  }
+
   public getBaseUrl(): string { return "https://chat.deepseek.com/"; }
   public matchesUrl(url: string): boolean { return url.includes("chat.deepseek.com"); }
-  public extractThreadId(url: string): string { return url.match(/\/s\/([a-zA-Z0-9-]+)/)?.[1] ?? "default"; }
+  public extractThreadId(url: string): string {
+    const id = url.match(/\/s\/([a-zA-Z0-9-]+)/)?.[1];
+    return id && id !== "new-chat" && id !== "new" ? id : "default";
+  }
   public async resolveSelectors(handle: SessionHandle, browser: BrowserPort): Promise<SelectorResolution> {
     return browser.evaluate<SelectorResolution>(handle, DEEPSEEK_RESOLVE_SELECTORS_EXPR);
   }
@@ -33,16 +48,28 @@ export class DeepSeekDriver implements PlatformPort {
   }
 
   public async startNewChat(handle: SessionHandle, browser: BrowserPort): Promise<void> {
-    const expr = `(() => {
-      /* startNewChat */
-      const btn = document.querySelector('div.ds-button, button[class*="new-chat"], a[href="/"]');
-      if (btn) btn.click(); else window.location.href = "https://chat.deepseek.com/";
-    })()`;
-    await browser.evaluate(handle, expr);
+    if (browser.navigate) {
+      await browser.evaluate(handle, "/* startNewChat */ void 0").catch(() => {});
+      await browser.navigate(handle, this.getBaseUrl());
+      return;
+    }
+    await browser.evaluate(handle, `/* startNewChat */ (() => { window.location.assign(${JSON.stringify(this.getBaseUrl())}); })()`);
   }
 
   public async applyToggles(handle: SessionHandle, browser: BrowserPort, toggles: ToggleOptions): Promise<void> {
-    if (toggles.search === undefined && toggles.think === undefined) return;
+    if (toggles.deepResearch) {
+      throw new Error("DeepSeek does not support deepResearch mode; use chatgpt, gemini, or claude.");
+    }
+    if (toggles.canvas) {
+      throw new Error("DeepSeek does not support interactive Canvas mode; use chatgpt, gemini, or claude.");
+    }
+    if (
+      toggles.search === undefined &&
+      toggles.think === undefined &&
+      toggles.tier === undefined
+    ) {
+      return;
+    }
     const contract = JSON.stringify({
       selector: ".ds-toggle-button",
       selectedClass: "ds-toggle-button--selected",
@@ -51,12 +78,22 @@ export class DeepSeekDriver implements PlatformPort {
         ...(toggles.think !== undefined ? { think: { label: "DeepThink", selected: Boolean(toggles.think) } } : {}),
       },
     });
+    const wantedTier = toggles.tier === "pro" || toggles.tier === "thinking" ? "Expert" : toggles.tier === "fast" ? "Instant" : "";
     const expression = `(() => {
       /* convolink:toggles ${contract} */
+      if (${JSON.stringify(wantedTier)}) {
+        const tierBtn = Array.from(document.querySelectorAll('button, [role="button"], [role="tab"]'))
+          .find(el => (el.innerText || '').trim().includes(${JSON.stringify(wantedTier)}));
+        if (tierBtn && !(tierBtn.className || '').includes('selected') && tierBtn.getAttribute('aria-selected') !== 'true') {
+          tierBtn.click();
+        }
+      }
       const toggleButtons = Array.from(document.querySelectorAll('.ds-toggle-button'));
       for (const btn of toggleButtons) {
         const text = (btn.innerText || '').trim();
-        const isSelected = (btn.className || '').includes('ds-toggle-button--selected');
+        const isSelected = (btn.className || '').includes('ds-toggle-button--selected') || btn.getAttribute('aria-pressed') === 'true';
+        const isDisabled = btn.hasAttribute('disabled') || btn.getAttribute('aria-disabled') === 'true';
+        if (isDisabled) continue;
         if (${toggles.search !== undefined} && text.includes('Search') && isSelected !== ${Boolean(toggles.search)}) btn.click();
         if (${toggles.think !== undefined} && text.includes('DeepThink') && isSelected !== ${Boolean(toggles.think)}) btn.click();
       }

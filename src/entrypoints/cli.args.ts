@@ -8,8 +8,7 @@ export interface ParsedAskArgs {
   targetId?: string;
   timeoutMs?: number;
   toggles: ToggleOptions;
-  writeFiles?: boolean;
-  outDir?: string;
+  files?: string[];
   autoContinue?: boolean;
   newChat?: boolean;
   openTab?: boolean;
@@ -22,8 +21,8 @@ export interface ParsedAskArgs {
 
 export function parseAskArgs(args: string[]): ParsedAskArgs {
   let prompt = "", platform: PlatformId | undefined, targetId: string | undefined, timeoutMs: number | undefined;
-  let think: boolean | undefined, search: boolean | undefined, writeFiles: boolean | undefined;
-  let outDir: string | undefined, autoContinue: boolean | undefined;
+  let think: boolean | undefined, search: boolean | undefined;
+  let files: string[] | undefined, autoContinue: boolean | undefined;
   let newChat = false, openTab = false, launch = false;
   let transport: BrowserAdapterId | undefined, profile: string | undefined, browser: string | undefined;
   let threadRaw: string | undefined;
@@ -37,9 +36,8 @@ export function parseAskArgs(args: string[]): ParsedAskArgs {
     else if ((a === "--browser" || a === "-b") && i + 1 < args.length) browser = args[++i];
     else if (a === "--launch") launch = true;
     else if (a === "--timeout" && i + 1 < args.length) timeoutMs = Number(args[++i]);
-    else if ((a === "--out-dir" || a === "--outDir" || a === "-o") && i + 1 < args.length) outDir = args[++i];
+    else if (a === "--files" && i + 1 < args.length) files = args[++i]!.split(",").map((s) => s.trim()).filter(Boolean);
     else if (a === "--transport" && i + 1 < args.length) transport = args[++i] as BrowserAdapterId;
-    else if (a === "-w" || a === "--write-files") writeFiles = true;
     else if (a === "--no-continue") autoContinue = false;
     else if (a === "--think") think = true;
     else if (a === "--no-think") think = false;
@@ -51,7 +49,7 @@ export function parseAskArgs(args: string[]): ParsedAskArgs {
   }
 
   const toggles: ToggleOptions = { ...(think !== undefined ? { think } : {}), ...(search !== undefined ? { search } : {}) };
-  return { prompt, platform, targetId, timeoutMs, toggles, writeFiles, outDir, autoContinue, newChat, openTab, transport, profile, browser, threadRaw, launch };
+  return { prompt, platform, targetId, timeoutMs, toggles, files, autoContinue, newChat, openTab, transport, profile, browser, threadRaw, launch };
 }
 
 export interface ParsedCompareArgs {
@@ -59,7 +57,8 @@ export interface ParsedCompareArgs {
   platforms?: PlatformId[];
   timeoutMs?: number;
   mode?: "parallel" | "sequential";
-  outDir?: string;
+  toggles?: ToggleOptions;
+  files?: string[];
   transport?: BrowserAdapterId;
   arbitrate?: boolean;
   arbiter?: PlatformId;
@@ -71,9 +70,12 @@ export interface ParsedCompareArgs {
 }
 
 export function parseCompareArgs(args: string[]): ParsedCompareArgs {
-  let prompt = "", timeoutMs: number | undefined, outDir: string | undefined;
+  let prompt = "", timeoutMs: number | undefined;
   let mode: "parallel" | "sequential" | undefined;
+  let think: boolean | undefined, search: boolean | undefined;
+  let tier: ToggleOptions["tier"];
   let platforms: PlatformId[] | undefined;
+  let files: string[] | undefined;
   let transport: BrowserAdapterId | undefined;
   let arbitrate: boolean | undefined;
   let arbiter: PlatformId | undefined;
@@ -99,8 +101,18 @@ export function parseCompareArgs(args: string[]): ParsedCompareArgs {
       launch = true;
     } else if (a === "--timeout" && i + 1 < args.length) {
       timeoutMs = Number(args[++i]);
-    } else if ((a === "--out-dir" || a === "--outDir" || a === "-o") && i + 1 < args.length) {
-      outDir = args[++i];
+    } else if (a === "--files" && i + 1 < args.length) {
+      files = args[++i]!.split(",").map((s) => s.trim()).filter(Boolean);
+    } else if (a === "--think") {
+      think = true;
+    } else if (a === "--no-think") {
+      think = false;
+    } else if (a === "--search") {
+      search = true;
+    } else if (a === "--no-search") {
+      search = false;
+    } else if (a === "--tier" && i + 1 < args.length) {
+      tier = args[++i] as ToggleOptions["tier"];
     } else if (a === "--mode" && i + 1 < args.length) {
       mode = args[++i] as "parallel" | "sequential";
     } else if (a === "--transport" && i + 1 < args.length) {
@@ -115,7 +127,27 @@ export function parseCompareArgs(args: string[]): ParsedCompareArgs {
     }
   }
 
-  return { prompt, platforms, timeoutMs, mode, outDir, transport, arbitrate, arbiter, profile, browser, threadsRaw, continueThreads, launch };
+  const toggles: ToggleOptions = {
+    ...(think !== undefined ? { think } : {}),
+    ...(search !== undefined ? { search } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+  };
+  return {
+    prompt,
+    platforms,
+    timeoutMs,
+    mode,
+    ...(Object.keys(toggles).length > 0 ? { toggles } : {}),
+    files,
+    transport,
+    arbitrate,
+    arbiter,
+    profile,
+    browser,
+    threadsRaw,
+    continueThreads,
+    launch,
+  };
 }
 
 export async function readStdin(): Promise<string> {

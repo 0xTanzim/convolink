@@ -1,9 +1,9 @@
 import type { DiscoveredTab, AskResult } from "./orchestrator.types.js";
 import type { ExecutionScheduleMode, ModelExecutionResult, ArbitrationResult } from "./comparison.types.js";
-import type { PlatformId } from "../ports/platform.port.js";
+import type { PlatformId, ToggleOptions } from "../ports/platform.port.js";
 import { ArbiterPromptBuilder } from "./arbiter-prompt.builder.js";
 
-export type AskRunner = (tab: DiscoveredTab, prompt: string, timeoutMs?: number) => Promise<AskResult>;
+export type AskRunner = (tab: DiscoveredTab, prompt: string, timeoutMs?: number, toggles?: ToggleOptions) => Promise<AskResult>;
 
 export interface ExecutionParams {
   readonly prompt: string;
@@ -13,6 +13,7 @@ export interface ExecutionParams {
   readonly staggerMs?: number;
   readonly focusCycler?: (targetId: string) => Promise<void>;
   readonly focusCycleIntervalMs?: number;
+  readonly toggles?: ToggleOptions;
 }
 
 export interface ArbitrationParams extends ExecutionParams {
@@ -60,13 +61,14 @@ export class ComparisonEngineService {
       candidateResults: results,
     });
 
-    const exec = await this.runSingleTab(arbiterTab, prompt, params.timeoutMs);
+    const arbiterToggles = params.toggles?.search ? { ...params.toggles, search: false } : params.toggles;
+    const exec = await this.runSingleTab(arbiterTab, prompt, params.timeoutMs, arbiterToggles);
     const arbitration: ArbitrationResult = {
       arbiterPlatform: arbiterTab.platformId ?? "chatgpt",
       status: exec.status,
       elapsedMs: exec.elapsedMs,
       turn: exec.turn,
-      artifacts: exec.artifacts,
+      snippets: exec.snippets,
       error: exec.error,
     };
 
@@ -110,7 +112,7 @@ export class ComparisonEngineService {
           await new Promise((r) => setTimeout(r, index * staggerMs));
         }
         try {
-          return await this.runSingleTab(tab, params.prompt, params.timeoutMs);
+          return await this.runSingleTab(tab, params.prompt, params.timeoutMs, params.toggles);
         } finally {
           pendingTabIds.delete(tab.targetId);
         }
@@ -136,24 +138,24 @@ export class ComparisonEngineService {
   private async executeSequential(params: ExecutionParams): Promise<ModelExecutionResult[]> {
     const results: ModelExecutionResult[] = [];
     for (const tab of params.tabs) {
-      const res = await this.runSingleTab(tab, params.prompt, params.timeoutMs);
+      const res = await this.runSingleTab(tab, params.prompt, params.timeoutMs, params.toggles);
       results.push(res);
     }
     return results;
   }
 
-  private async runSingleTab(tab: DiscoveredTab, prompt: string, timeoutMs?: number): Promise<ModelExecutionResult> {
+  private async runSingleTab(tab: DiscoveredTab, prompt: string, timeoutMs?: number, toggles?: ToggleOptions): Promise<ModelExecutionResult> {
     const platform = tab.platformId ?? "chatgpt";
     const start = Date.now();
     try {
-      const askResult = await this.askRunner(tab, prompt, timeoutMs);
+      const askResult = await this.askRunner(tab, prompt, timeoutMs, toggles);
       return {
         platform,
-        tab,
+        tab: askResult.tab ?? tab,
         status: "success",
         elapsedMs: askResult.elapsedMs || Date.now() - start,
         turn: askResult.turn,
-        artifacts: askResult.artifacts,
+        snippets: askResult.snippets,
       };
     } catch (err: unknown) {
       return {

@@ -2,26 +2,22 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type {
+  BrowserBinding,
   ConfigReadResult,
   ConfigStorePort,
   ConvoProjectConfig,
+  ConvoProjectConfigV2,
 } from "../../core/ports/config.port.js";
 
-const CURRENT_VERSION = 1;
+const CURRENT_VERSION = 2;
 const CONFIG_DIR = ".convo";
 const CONFIG_FILE = "config.json";
 const GITIGNORE_LINE = "config.json\n";
 const SECRET_MODE = 0o600;
 const KNOWN_KEYS = new Set([
-  "version",
-  "browserId",
-  "browserPath",
-  "profileId",
-  "profilePath",
-  "transport",
-  "port",
-  "extension",
-  "defaultPlatform",
+  "version", "browserId", "browserPath", "profileId", "profilePath",
+  "profileLabel", "clientId", "transport", "port", "host", "extension",
+  "defaultPlatform", "default", "platforms", "devices",
 ]);
 
 export interface AdapterOptions {
@@ -30,8 +26,8 @@ export interface AdapterOptions {
 }
 
 /**
- * Sole owner of config I/O. Writes are atomic (tmp + rename) because a crashed
- * process must not leave a half-written file that every later command rejects.
+ * Sole owner of config I/O. Writes are atomic (tmp + rename) and auto-upcast
+ * v1 flat configs to v2 (`default` + per-platform + per-device bindings).
  */
 export class ProjectConfigAdapter implements ConfigStorePort {
   private readonly userConfigDir: string;
@@ -56,11 +52,23 @@ export class ProjectConfigAdapter implements ConfigStorePort {
     return this.read(this.userPath());
   }
 
+  public async loadV2(workDir?: string): Promise<ConfigReadResult<ConvoProjectConfigV2>> {
+    const res = await this.load(workDir);
+    if (res.status !== "ok" || !res.config) {
+      return { status: res.status, path: res.path, config: null, problem: res.problem };
+    }
+    return { status: "ok", path: res.path, config: upcastToV2(res.config) };
+  }
+
   public async save(config: ConvoProjectConfig, workDir?: string): Promise<string> {
     const target = this.projectPath(workDir ?? process.cwd());
     await this.write(target, this.toDisk(config));
     await this.ensureGitignored(path.dirname(target));
     return target;
+  }
+
+  public async saveV2(config: ConvoProjectConfigV2, workDir?: string): Promise<string> {
+    return this.save(config, workDir);
   }
 
   public async update(partial: ConvoProjectConfig, workDir?: string): Promise<ConvoProjectConfig> {
@@ -69,7 +77,7 @@ export class ProjectConfigAdapter implements ConfigStorePort {
     if (existing.status === "invalid") throw new Error(existing.problem);
 
     const raw = this.readRaw(existing.path);
-    const merged = { ...(existing.config ?? {}), ...partial };
+    const merged: ConvoProjectConfig = { ...(existing.config ?? {}), ...partial };
     await this.write(target, this.toDisk(merged, raw));
     await this.ensureGitignored(path.dirname(target));
     return merged;
@@ -100,12 +108,12 @@ export class ProjectConfigAdapter implements ConfigStorePort {
 
     const record = parsed as Record<string, unknown>;
     const version = record.version;
-    if (version !== undefined && version !== CURRENT_VERSION) {
+    if (version !== undefined && version !== 1 && version !== CURRENT_VERSION) {
       return {
         status: "invalid",
         path: file,
         config: null,
-        problem: `${file} declares unsupported version ${String(version)}; re-run \`convo setup --reset\``,
+        problem: `${file} declares unsupported version ${String(version)}; re-run \`convo init\``,
       };
     }
 
@@ -113,16 +121,38 @@ export class ProjectConfigAdapter implements ConfigStorePort {
   }
 
   private fromDisk(record: Record<string, unknown>): ConvoProjectConfig {
+    if (record.version === 2 && record.default && typeof record.default === "object") {
+      const def = record.default as BrowserBinding;
+      return {
+        version: 2,
+        default: def,
+        platforms: record.platforms as ConvoProjectConfig["platforms"],
+        devices: record.devices as ConvoProjectConfig["devices"],
+        defaultPlatform: record.defaultPlatform as ConvoProjectConfig["defaultPlatform"],
+        browserId: def.browserId,
+        profileId: def.profileId,
+        profilePath: def.profilePath,
+        profileLabel: def.profileLabel,
+        clientId: def.clientId,
+        transport: def.transport,
+        port: def.port,
+        host: def.host,
+      };
+    }
+
     const browser = typeof record.browser === "string" ? record.browser : undefined;
     const browserId = (record.browserId as ConvoProjectConfig["browserId"]) ?? legacyBrowserId(browser);
     return {
-      version: CURRENT_VERSION,
+      version: 1,
       browserId,
       browserPath: typeof record.browserPath === "string" ? record.browserPath : undefined,
       profileId: typeof record.profileId === "string" ? record.profileId : undefined,
       profilePath: typeof record.profilePath === "string" ? record.profilePath : undefined,
+      profileLabel: typeof record.profileLabel === "string" ? record.profileLabel : undefined,
+      clientId: typeof record.clientId === "string" ? record.clientId : undefined,
       transport: record.transport as ConvoProjectConfig["transport"],
       port: typeof record.port === "number" ? record.port : undefined,
+      host: typeof record.host === "string" ? record.host : undefined,
       extension: record.extension as ConvoProjectConfig["extension"],
       defaultPlatform: record.defaultPlatform as ConvoProjectConfig["defaultPlatform"],
       browser,
@@ -136,13 +166,24 @@ export class ProjectConfigAdapter implements ConfigStorePort {
     const unknownKeys = Object.fromEntries(
       Object.entries(raw ?? {}).filter(([key]) => !KNOWN_KEYS.has(key) && key !== "browser" && key !== "profileEmail"),
     );
+    if (config.version === 2 && config.default) {
+      return {
+        ...unknownKeys,
+        version: 2,
+        default: config.default,
+        ...(config.platforms ? { platforms: config.platforms } : {}),
+        ...(config.devices ? { devices: config.devices } : {}),
+        ...(config.defaultPlatform ? { defaultPlatform: config.defaultPlatform } : {}),
+      };
+    }
     return {
       ...unknownKeys,
-      version: CURRENT_VERSION,
+      version: 1,
       ...(config.browserId ? { browserId: config.browserId } : {}),
       ...(config.browserPath ? { browserPath: config.browserPath } : {}),
       ...(config.profileId ? { profileId: config.profileId } : {}),
       ...(config.profilePath ? { profilePath: config.profilePath } : {}),
+      ...(config.clientId ? { clientId: config.clientId } : {}),
       ...(config.transport ? { transport: config.transport } : {}),
       ...(config.port ? { port: config.port } : {}),
       ...(config.extension ? { extension: config.extension } : {}),
@@ -151,11 +192,7 @@ export class ProjectConfigAdapter implements ConfigStorePort {
   }
 
   private readRaw(file: string): Record<string, unknown> {
-    try {
-      return JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    } catch {
-      return {};
-    }
+    try { return JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>; } catch { return {}; }
   }
 
   private async write(target: string, data: Record<string, unknown>): Promise<void> {
@@ -175,10 +212,40 @@ export class ProjectConfigAdapter implements ConfigStorePort {
   }
 }
 
+export function upcastToV2(config: ConvoProjectConfig): ConvoProjectConfigV2 {
+  if (config.version === 2 && config.default) {
+    return {
+      version: 2,
+      default: config.default,
+      ...(config.platforms ? { platforms: config.platforms } : {}),
+      ...(config.devices ? { devices: config.devices } : {}),
+      ...(config.defaultPlatform ? { defaultPlatform: config.defaultPlatform } : {}),
+    };
+  }
+  const browserId = config.browserId ?? legacyBrowserId(config.browser) ?? "chrome";
+  const transport = config.transport ?? (browserId === "firefox" || browserId === "zen" ? "firefox-bidi" : "extension-bridge");
+  return {
+    version: 2,
+    default: {
+      browserId,
+      transport,
+      ...(config.clientId ? { clientId: config.clientId } : {}),
+      ...(config.profileId ? { profileId: config.profileId } : {}),
+      ...(config.profilePath ? { profilePath: config.profilePath } : {}),
+      ...(config.profileLabel ? { profileLabel: config.profileLabel } : {}),
+      ...(config.port ?? config.cdpPort ? { port: config.port ?? config.cdpPort } : {}),
+      ...(config.host ? { host: config.host } : {}),
+    },
+    ...(config.defaultPlatform ?? config.preferredPlatform ? { defaultPlatform: config.defaultPlatform ?? config.preferredPlatform } : {}),
+  };
+}
+
 function legacyBrowserId(name?: string): ConvoProjectConfig["browserId"] {
   if (!name) return undefined;
   const raw = name.toLowerCase();
   if (raw.includes("zen")) return "zen";
+  if (raw.includes("firefox") && raw.includes("dev")) return "firefox-dev";
+  if (raw.includes("firefox") && raw.includes("beta")) return "firefox-beta";
   if (raw.includes("firefox")) return "firefox";
   if (raw.includes("brave")) return "brave";
   if (raw.includes("edge")) return "edge";

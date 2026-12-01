@@ -62,14 +62,14 @@ export async function getProfilesListText(workDir?: string): Promise<string> {
     lines.push(`  ${idx + 1}) [${p.browser}] ${p.name}${emailTag}${activeTag}`);
     lines.push(`     Path: ${p.userDataDir}`);
   });
-  lines.push("\n💡 Tip: Call convo_profile({ action: 'select', target: '<index|email>' }) to bind a profile.");
+  lines.push("\n💡 Tip: Run `convo use <tab-or-platform>` or `convo init` in CLI to bind a browser tab or profile.");
   return lines.join("\n");
 }
 
 export async function selectProfile(target: string, workDir?: string): Promise<McpToolResult> {
   const trimmed = target.trim();
   if (!trimmed) {
-    return { text: "Error: 'target' argument is required for action 'select'. Call convo_profile({ action: 'list' }) to see options.", isError: true };
+    return { text: "Error: 'target' argument is required for action 'select'. Run `convo init` to inspect candidates.", isError: true };
   }
   const discovery = new BrowserDiscoveryService();
   const profiles = await discovery.discoverProfiles();
@@ -90,7 +90,7 @@ export async function selectProfile(target: string, workDir?: string): Promise<M
       });
       return { text: `Saved custom active profile for this repository into .convo/config.json: ${trimmed}` };
     }
-    return { text: `Error: No profile matched '${trimmed}'. Call convo_profile({ action: 'list' }) to view installed profiles.`, isError: true };
+    return { text: `Error: No profile matched '${trimmed}'. Run \`convo init\` to view installed profiles.`, isError: true };
   }
 
   const isGecko = matched.browser.toLowerCase().includes("firefox") || matched.browser.toLowerCase().includes("zen");
@@ -168,7 +168,7 @@ export async function ensureMcpBrowserReady(
           `  • Options: ${JSON.stringify(options)}`,
           "  • Action: Allow Submit, Other (custom write-in path), or Skip.",
           "",
-          "After the user submits their choice, persist it via: convo_profile({ action: 'select', target: '<choice>' })",
+          "After the user submits their choice, persist it via CLI: `convo use <index>` (or `convo init --auto`).",
         ].join("\n"),
       };
     }
@@ -180,7 +180,7 @@ export async function ensureMcpBrowserReady(
       requiresUserSelection: true,
       question: "Which browser profile should ConvoLink use for this project?",
       options: [],
-      errorText: "No browser profile is configured for this workspace. Call convo_setup with { browser, profile }.",
+      errorText: "No browser profile is configured for this workspace. Run `convo init --auto` or `convo use <index>` in the terminal.",
     };
   }
 

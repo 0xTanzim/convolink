@@ -3,7 +3,7 @@ import type { PlatformPort } from "../ports/platform.port.js";
 import type { PolicyGatePort } from "../ports/policy.port.js";
 import type { ThreadStore, WorkspaceSinkPort } from "../ports/storage.port.js";
 import type { LockService } from "./lock.service.js";
-import type { ArtifactService } from "./artifact.service.js";
+import type { ResponseParserService } from "./response-parser.service.js";
 import type { StateJournalService } from "./journal.service.js";
 import type { TabManagerService } from "./tab-manager.service.js";
 import { TabResolver } from "./tab-resolver.js";
@@ -24,7 +24,7 @@ export interface AskPipelineDependencies {
   readonly lockService: LockService;
   readonly policyGate: PolicyGatePort;
   readonly tabManager: TabManagerService;
-  readonly artifactService?: ArtifactService;
+  readonly responseParser?: ResponseParserService;
   readonly fileSink?: WorkspaceSinkPort;
   readonly journalService?: StateJournalService;
   readonly threadStore?: ThreadStore;
@@ -87,34 +87,85 @@ export class AskPipelineService {
 
           report("filling");
           debug("submitting");
-          const fingerprint = await driver.submitPrompt(sessionHandle, this.deps.browser, sanitized.cleanText);
-          debug("submitted");
-          report("submitted");
-
+          let currentTurn: import("../ports/platform.port.js").ConversationTurn | undefined;
+          let elapsedMs = 0;
           const timeoutMs = options.timeoutMs ?? 300_000;
-          report("generating");
-          debug("awaiting-completion");
-          const completion = await withHostDeadline(
-            driver.awaitCompletion(sessionHandle, this.deps.browser, fingerprint, timeoutMs),
-            timeoutMs + 10_000,
-            "Model generation did not settle in time.",
-          );
-          debug("completed");
-          report("done");
+
+          if (this.deps.browser.submitAndStream && !options.files?.length) {
+            try {
+              const beforeState = targetTab.isNewlyCreated
+                ? { turns: [] }
+                : await driver.readThread(sessionHandle, this.deps.browser, { lastNTurns: 2 }).catch(() => ({ turns: [] }));
+              const prevTurns = beforeState.turns;
+              const lastAssistant = [...prevTurns].reverse().find((t) => t.role === "assistant");
+              report("submitted");
+              report("generating");
+              let notifiedSubmitted = false;
+              const notifySubmitted = () => {
+                if (notifiedSubmitted) return;
+                notifiedSubmitted = true;
+                options.onSubmitted?.();
+              };
+              const streamed = await this.deps.browser.submitAndStream(sessionHandle, {
+                platform: driver.id,
+                prompt: sanitized.cleanText,
+                timeoutMs,
+                prevTurnCount: prevTurns.length,
+                prevLastHash: lastAssistant?.contentHash ?? "",
+                onPhase: (phase) => {
+                  if (phase === "submitted" || phase === "thinking" || phase === "streaming") notifySubmitted();
+                  options.progress?.report({
+                    stage: phase === "thinking" || phase === "streaming" ? "generating" : "submitted",
+                    elapsedMs: Date.now() - startedAt,
+                    ...(platform ? { platform } : {}),
+                  });
+                },
+                onDelta: (delta) => {
+                  options.progress?.onDelta?.(delta);
+                },
+              });
+              notifySubmitted();
+              elapsedMs = Date.now() - startedAt;
+              currentTurn = {
+                turnIndex: streamed.turnCount,
+                role: "assistant",
+                markdownContent: streamed.answerMarkdown,
+                codeBlocks: streamed.codeBlocks,
+                contentHash: streamed.turnHash,
+              };
+              if (options.autoContinue !== false) {
+                currentTurn = await autoContinueTurn(this.deps, sessionHandle, driver, currentTurn, timeoutMs, lockHandle);
+              }
+              report("done");
+            } catch (pushErr) {
+              if ((pushErr as { code?: string })?.code !== "extension-unsupported") throw pushErr;
+            }
+          }
+          if (!currentTurn) {
+            const fingerprint = await driver.submitPrompt(sessionHandle, this.deps.browser, sanitized.cleanText);
+            debug("submitted");
+            report("submitted");
+            report("generating");
+            debug("awaiting-completion");
+            const completion = await withHostDeadline(
+              driver.awaitCompletion(sessionHandle, this.deps.browser, fingerprint, timeoutMs),
+              timeoutMs + 10_000,
+              "Model generation did not settle in time.",
+            );
+            debug("completed");
+            report("done");
+            elapsedMs = completion.elapsedMs;
+            currentTurn = options.autoContinue !== false
+              ? await autoContinueTurn(this.deps, sessionHandle, driver, completion.turn, timeoutMs, lockHandle)
+              : completion.turn;
+          }
 
           const resolvedTab = await this.deps.tabManager.captureConversation(targetTab, driver, sessionHandle);
-          const currentTurn = options.autoContinue !== false
-            ? await autoContinueTurn(this.deps, sessionHandle, driver, completion.turn, timeoutMs, lockHandle)
-            : completion.turn;
 
           const canvasDocument = driver.inspectCanvas ? await driver.inspectCanvas(sessionHandle, this.deps.browser) : null;
-          const artifacts = this.deps.artifactService ? this.deps.artifactService.extractArtifacts(currentTurn.markdownContent, currentTurn.codeBlocks) : [];
-          let writtenFiles: string[] = [];
-
-          if (options.writeFiles && this.deps.fileSink && artifacts.length > 0) {
-            const res = await this.deps.fileSink.persist(artifacts, { outDir: options.outDir ?? "./artifacts", overwrite: true });
-            writtenFiles = res.writtenFiles.map((f) => f.path);
-          }
+          const parsedExtras = this.deps.responseParser
+            ? this.deps.responseParser.parse(currentTurn.markdownContent, currentTurn.codeBlocks)
+            : { snippets: [], mermaidBlocks: [] };
 
           this.deps.journalService?.record({
             targetId: resolvedTab.targetId, platformId: resolvedTab.platformId,
@@ -126,11 +177,11 @@ export class AskPipelineService {
           return {
             tab: resolvedTab,
             turn: currentTurn,
-            elapsedMs: completion.elapsedMs,
+            elapsedMs,
             riskLabels: this.deps.policyGate.classifyInboundResponse(currentTurn.markdownContent),
             redactedSecretsCount: sanitized.redactedCount,
-            artifacts: artifacts.length > 0 ? artifacts : undefined,
-            writtenFiles: writtenFiles.length > 0 ? writtenFiles : undefined,
+            ...(parsedExtras.snippets.length > 0 ? { snippets: parsedExtras.snippets } : {}),
+            ...(parsedExtras.mermaidBlocks.length > 0 ? { mermaidBlocks: parsedExtras.mermaidBlocks } : {}),
             canvasDocument,
           };
         } finally {

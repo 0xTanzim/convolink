@@ -1,7 +1,7 @@
 {
   "name": "convolink",
-  "version": "1.3.7",
-  "description": "Autonomous AI conversation runtime linking web models (ChatGPT, DeepSeek, Gemini) to local development workflows with automated artifact extraction, stream continuation, and non-blocking security gating",
+  "version": "2.0.0-alpha.1",
+  "description": "Autonomous AI conversation runtime linking web models (ChatGPT, Claude, DeepSeek, Gemini) to local development workflows via a native MV3 browser extension, Firefox BiDi, and lean 3-tool MCP",
   "license": "MIT",
   "author": "Tanzim Hossain <tanzimhossain2@gmail.com> (https://github.com/0xTanzim)",
   "homepage": "https://0xtanzim.github.io/convolink/",
@@ -39,6 +39,8 @@
   "files": [
     "dist",
     "skills",
+    "llms.txt",
+    "llms-full.txt",
     "README.md",
     "LICENSE"
   ],

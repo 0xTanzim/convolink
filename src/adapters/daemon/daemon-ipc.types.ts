@@ -1,6 +1,8 @@
 export type IpcCommand =
   | "ask"
+  | "discuss"
   | "compare"
+  | "context"
   | "doctor"
   | "list"
   | "ping"
@@ -21,11 +23,22 @@ export interface IpcRequest {
   readonly id: string;
   readonly command: IpcCommand;
   readonly payload?: Record<string, unknown>;
+  readonly stream?: boolean;
+  readonly cwd?: string;
+}
+
+export interface IpcEventFrame {
+  readonly id: string;
+  readonly type: "event";
+  readonly event: string;
+  readonly data?: unknown;
 }
 
 export interface IpcResponse {
   readonly id: string;
+  readonly type?: "result";
   readonly ok: boolean;
+  readonly exitCode?: number;
   readonly result?: unknown;
   readonly error?: string;
   /** Structured classification, so a client never has to parse the message. */

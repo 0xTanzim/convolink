@@ -26,14 +26,25 @@ export function getGeminiReadThreadExpr(lastN: number): string {
       const isUser = node.tagName.toLowerCase() === 'user-query';
       const role = isUser ? 'user' : 'assistant';
       const clone = node.cloneNode(true);
-      clone.querySelectorAll('.citation, button, mat-icon, svg, .source-wrapper, .sparkle-thinking').forEach(el => el.remove());
+      clone.querySelectorAll('button, mat-icon, svg, .sparkle-thinking').forEach(el => el.remove());
       const rawText = (clone.innerText || clone.textContent || '').trim();
+      const citations = Array.from(node.querySelectorAll('a[href^="http"]')).map((a, idx) => {
+        let url = a.href;
+        try {
+          const parsed = new URL(url);
+          const inner = parsed.searchParams.get('q') || parsed.searchParams.get('url');
+          if (inner && /^https?:\\/\\//i.test(inner)) url = inner;
+        } catch {}
+        let domain = '';
+        try { domain = new URL(url).hostname.replace(/^www\\./, ''); } catch {}
+        return { index: idx + 1, title: (a.innerText || a.getAttribute('aria-label') || '').trim() || undefined, url, domain };
+      });
       const codeBlocks = Array.from(node.querySelectorAll('pre')).map(pre => {
         const lang = pre.querySelector('span.code-block-decoration')?.textContent?.toLowerCase() || pre.querySelector('code')?.className?.replace(/^language-/, '') || 'text';
         const code = (pre.querySelector('code') || pre).textContent || '';
         return { language: lang.trim(), code };
       });
-      turns.push({ turnIndex: index++, role, markdownContent: rawText, codeBlocks, contentHash: String(rawText.length) });
+      turns.push({ turnIndex: index++, role, markdownContent: rawText, codeBlocks, citations, contentHash: String(rawText.length) });
     }
     return { layoutVariant: 'gemini-quill-2026', turns };
   })()`;

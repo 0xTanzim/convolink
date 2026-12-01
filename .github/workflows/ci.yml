@@ -45,3 +45,8 @@ jobs:
 
       - name: Build extension packages
         run: bun run build:extension
+
+      - name: Test & build Rust convo-host
+        run: |
+          cargo test --manifest-path native/convo-host/Cargo.toml
+          cargo build --release --manifest-path native/convo-host/Cargo.toml

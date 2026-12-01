@@ -7,6 +7,7 @@ export interface DaemonStatus {
   readonly endpoint: string;
   readonly browserId: string;
   readonly startedAt: string;
+  readonly version?: string;
 }
 
 export function daemonStatusPath(socketPath = HostEnv.getSocketPath()): string {

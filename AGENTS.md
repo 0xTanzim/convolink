@@ -9,10 +9,10 @@
 
 ## 0. The Three Architectural Pillars
 
-ConvoLink is architected around Three Core Pillars connecting upstream web AI conversations to local autonomous agents:
-1. **Context Bridge:** Durable conversation ledger (`ThreadStore` over SQLite FTS5 in WAL mode), symmetric turn persistence (user prompts + assistant responses), thread portability (`convo export`), full-text search (`convo search`), and compiled snapshots (`.convo/CONTEXT.md`).
-2. **Intelligence Bridge:** Real-time web AI tab interaction (`convo ask`), parallel multi-model comparison (`convo compare`), Stage 2 Technical Arbiter consensus synthesis (`--arbitrate`), deep thinking toggles (`--think`), and live web search grounding borrowing.
-3. **Capability Bridge:** Native browser automation (`RawCdpAdapter`, `FirefoxBidiAdapter`), multi-file code artifact extraction (`// filepath:` via `ArtifactService` and `WorkspaceFileSink`), automated multi-chunk stream continuation, PID-aware `tmpfs` mutex locking (`$XDG_RUNTIME_DIR/convolink/`), and non-blocking security gating (`PolicyGatePort`).
+ConvoLink is architected around Three Core Pillars connecting local autonomous execution agents ("Hands") to authenticated frontier web AI subscriptions ("Web Brain"):
+1. **Context Bridge:** Session-isolated workspace pointers (`.convo/sessions/<session>/CONTEXT.md`), append-only thread bookmarks (`SessionPointerAdapter`), cross-tab continuity & handover (`resolveDiscussTarget`), compaction recovery (`convo context --compact`), and read-only outbound `--files` context attachment (`path:start-end`).
+2. **Intelligence Bridge:** Real-time web AI discussion & streaming deltas (`convo discuss`, `convo ask --stream`), parallel multi-model comparison (`convo compare --search --arbitrate`), cognitive modes (`research`, `critique`, `architect`, `debug`, `review`), and structured read-only advisory snippet & citation parsing (`ResponseParserService`, `CitationLink`).
+3. **Capability Bridge:** Companion WebExtension v3 (`extension-bridge`) with `chrome.debugger` zero-focus background wake (`WAKE_BACKGROUND_TAB`), Firefox BiDi, PID-aware `tmpfs` mutex locking (`$XDG_RUNTIME_DIR/convolink/`), MCP `2026-07-28` (`Tasks` + `URL` elicitation + `oneOf` `outputSchema`), and non-blocking `PolicyGatePort` (secret redaction + untrusted-web prompt-injection tagging).
 
 ---
 
@@ -102,6 +102,11 @@ Never rely solely on text length stabilization (DTVA) to detect stream completio
 2. Thinking container transition (collapsible details closed / static).
 3. Quiescence window: zero DOM mutations or network stream frames for at least 400ms.
 
+### 4.6 Anti-Amnesia, Compaction Recovery & Cross-Tab Continuity
+1. **Never Auto-Write Repo Files:** ConvoLink never overwrites local workspace source files (`--write-files` does not exist). Inbound code/patch blocks are returned strictly as read-only advisory `snippets[]` (`ResponseParserService`) alongside `citations[]`.
+2. **Zero-Amnesia Recovery:** Always run `convo context --compact --if-active` after context compaction before starting work or passing `--new`. Even when `--new` is passed with existing workspace state, `resolveDiscussTarget` seeds `[Prior Workspace Grounding]` unless `--clean-slate` is explicitly specified.
+3. **Safe Cross-Platform Tab Hopping:** Switching platforms via `convo discuss -p <other>` (`e.g. chatgpt -> deepseek -> chatgpt`) isolates each platform's pointer (`<session>::<platform>`), never leaks foreign `targetId`/`threadUrl` handles, preserves `default` session continuity, and automatically prepends a compact cross-platform handover brief.
+
 ---
 
 ## 5. Repository Directory Layout
@@ -190,3 +195,9 @@ Stale, obsolete, or hallucinated knowledge is treated as a structural defect. Al
 - **Mandatory Web Search for R&D:** Whenever investigating external libraries, bleeding-edge APIs, runtime changes, package deprecations, or real-world facts, active tool search is mandatory. Proactively invoke `tavily_search` or `search_web`.
 - **Temporal Query Anchoring:** When executing web searches or documentation crawls, actively qualify search queries with the current year and month (e.g. `"2026"`, `"November 2026"`, or latest active release tags) to strictly filter out superseded architectural patterns and outdated tutorials.
 - **Never Serve Deprecated Patterns:** If a framework, dependency, or runtime has evolved, providing outdated syntax or obsolete patterns without verifying current live status is strictly prohibited. If real-time data cannot be verified, explicitly research first before answering.
+<!-- convolink:mentor-protocol:v2 -->
+## ConvoLink Frontier Web-Brain Protocol
+- **Anti-Amnesia Compaction Check:** On session start or after any compaction, ALWAYS run `convo context --compact --if-active` first so active threads, `Last Goal`, and invariants are restored before acting.
+- **Design & 2-Strike Escalation:** Validate architecture via `convo discuss --mode architect` and after 2 failed local fixes escalate via `convo discuss --mode debug --diff --files <file:start-end>`.
+- **Seamless Cross-Tab Hopping:** Hop platforms cleanly with `convo discuss -p <platform>` (prior threads and handover context are preserved automatically). Never blindly pass `--clean-slate` on ongoing tasks.
+- **Read-Only Advisories:** ConvoLink returns read-only `snippets[]` + `citations[]`; apply verified edits locally and run tests before claiming completion.

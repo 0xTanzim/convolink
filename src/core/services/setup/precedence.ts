@@ -1,54 +1,12 @@
 import { normalizeBrowserName } from "../../env/browser-name.js";
-import type {
-  BrowserId,
-  ConvoProjectConfig,
-  TransportId,
-} from "../../ports/config.port.js";
+import type { BrowserBinding, BrowserId, ConvoProjectConfig, TransportId } from "../../ports/config.port.js";
+import type { PlatformId } from "../../ports/platform.port.js";
+import type { ConfigSource, SetupInput, SetupResolution } from "./precedence.types.js";
 
-export type ConfigSource = "flag" | "env" | "project" | "user" | "derived";
-
-export interface SetupOverrides {
-  readonly browserId?: BrowserId;
-  readonly browserPath?: string;
-  readonly profileId?: string;
-  readonly profilePath?: string;
-  readonly transport?: TransportId;
-  readonly port?: number;
-}
-
-export interface SetupInput {
-  readonly overrides: SetupOverrides;
-  readonly project: ConvoProjectConfig | null;
-  readonly user: ConvoProjectConfig | null;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-}
-
-export interface ResolvedSetup {
-  readonly browserId: BrowserId;
-  readonly browserPath?: string;
-  readonly profileId?: string;
-  readonly profilePath?: string;
-  readonly transport: TransportId;
-  readonly port: number;
-  readonly endpoint: string;
-  readonly sources: Readonly<Record<"browserId" | "profileId" | "profilePath" | "transport" | "port", ConfigSource>>;
-}
-
-export type SetupFailureCode = "configuration-required" | "configuration-invalid" | "transport-mismatch";
-
-export interface SetupFailure {
-  readonly code: SetupFailureCode;
-  readonly message: string;
-  readonly remediation: string;
-}
-
-export type SetupResolution =
-  | { readonly ok: true; readonly value: ResolvedSetup }
-  | { readonly ok: false; readonly error: SetupFailure };
+export type * from "./precedence.types.js";
 
 const DEFAULTS: Readonly<Record<TransportId, number>> = {
   "raw-cdp": 9222,
-  "agent-browser": 9222,
   "firefox-bidi": 9223,
   "extension-bridge": 9224,
 };
@@ -73,7 +31,9 @@ function pick<T>(
 }
 
 function familyOf(browserId: BrowserId): "chromium" | "firefox" {
-  return browserId === "firefox" || browserId === "zen" ? "firefox" : "chromium";
+  return browserId === "firefox" || browserId === "firefox-dev" || browserId === "firefox-beta" || browserId === "zen"
+    ? "firefox"
+    : "chromium";
 }
 
 function isTransportCompatible(browserId: BrowserId, transport: TransportId): boolean {
@@ -81,19 +41,43 @@ function isTransportCompatible(browserId: BrowserId, transport: TransportId): bo
   return transport === "firefox-bidi" ? familyOf(browserId) === "firefox" : familyOf(browserId) === "chromium";
 }
 
+function extractBinding(
+  cfg: ConvoProjectConfig | null,
+  platform?: PlatformId,
+  deviceId?: string,
+): Partial<BrowserBinding> {
+  if (!cfg) return {};
+  if (deviceId && cfg.devices?.[deviceId]) {
+    const dev = cfg.devices[deviceId]!;
+    if (platform && dev.platforms?.[platform]) return dev.platforms[platform]!;
+    return dev.default;
+  }
+  if (platform && cfg.platforms?.[platform]) return cfg.platforms[platform]!;
+  if (cfg.default) return cfg.default;
+  return {
+    browserId: cfg.browserId,
+    transport: cfg.transport,
+    clientId: cfg.clientId,
+    profileId: cfg.profileId,
+    profilePath: cfg.profilePath,
+    profileLabel: cfg.profileLabel,
+    port: cfg.port ?? cfg.cdpPort,
+    host: cfg.host,
+  };
+}
+
 /**
  * Single source of truth for "which browser, which profile, which transport".
- * Pure: callers pass what every layer observed; nothing here invents a default
- * browser, because guessing one is what produced the wrong-transport hangs.
+ * Pure: resolves per-platform, per-device, project, user, env, and CLI overrides.
  */
 export function resolveSetup(input: SetupInput): SetupResolution {
   const env = input.env ?? {};
-  const project = input.project ?? {};
-  const user = input.user ?? {};
+  const project = extractBinding(input.project, input.platform, input.deviceId);
+  const user = extractBinding(input.user, input.platform, input.deviceId);
 
   const browser = pick<BrowserId>(
     input.overrides.browserId,
-    env.CONVOLINK_BROWSER ? normalizeBrowserName(env.CONVOLINK_BROWSER).id as BrowserId : undefined,
+    env.CONVOLINK_BROWSER ? (normalizeBrowserName(env.CONVOLINK_BROWSER).id as BrowserId) : undefined,
     project.browserId,
     user.browserId,
   );
@@ -104,7 +88,7 @@ export function resolveSetup(input: SetupInput): SetupResolution {
       error: {
         code: "configuration-required",
         message: "No browser is configured for this project.",
-        remediation: "Run `convo setup` to choose the browser and profile ConvoLink should drive.",
+        remediation: "Run `convo init` (or `convo setup`) to bind your browser and profile.",
       },
     };
   }
@@ -125,7 +109,7 @@ export function resolveSetup(input: SetupInput): SetupResolution {
       error: {
         code: "transport-mismatch",
         message: `No transport can be derived for browser '${browserId}'.`,
-        remediation: "Run `convo setup` and select the browser again.",
+        remediation: "Run `convo init` and select a browser.",
       },
     };
   }
@@ -136,43 +120,42 @@ export function resolveSetup(input: SetupInput): SetupResolution {
       error: {
         code: "transport-mismatch",
         message: `Transport '${transport.value}' cannot drive browser '${browserId}'.`,
-        remediation: "Drop the transport flag, or choose a browser from the same family via `convo setup`.",
+        remediation: "Drop the transport flag, or choose a browser from the same family via `convo init`.",
       },
     };
   }
 
-  const profilePath = pick(
-    input.overrides.profilePath,
-    env.CONVOLINK_PROFILE,
-    project.profilePath,
-    user.profilePath,
-  );
-  const profileId = pick(
-    input.overrides.profileId,
-    env.CONVOLINK_PROFILE_ID,
-    project.profileId,
-    user.profileId,
-  );
-  const browserPath = pick(input.overrides.browserPath, undefined, project.browserPath, user.browserPath);
+  const sameUserBrowser = !user.browserId || user.browserId === browserId;
+  const sameUserTransport = !user.transport || user.transport === transport.value;
+  const inheritUserProfile = sameUserBrowser && sameUserTransport;
+
+  const clientId = pick(input.overrides.clientId, env.CONVOLINK_CLIENT_ID, project.clientId, inheritUserProfile ? user.clientId : undefined);
+  const profilePath = pick(input.overrides.profilePath, env.CONVOLINK_PROFILE, project.profilePath, inheritUserProfile ? user.profilePath : undefined);
+  const profileId = pick(input.overrides.profileId, env.CONVOLINK_PROFILE_ID, project.profileId, inheritUserProfile ? user.profileId : undefined);
+  const browserPath = pick(input.overrides.browserPath, undefined, input.project?.browserPath, sameUserBrowser ? input.user?.browserPath : undefined);
+  const host = pick(input.overrides.host, env.CONVOLINK_HOST, project.host, sameUserTransport ? user.host : undefined, "127.0.0.1");
   const port = pick(
     input.overrides.port,
     env.CONVOLINK_PORT ? Number(env.CONVOLINK_PORT) : undefined,
-    project.port ?? project.cdpPort,
-    user.port ?? user.cdpPort,
+    project.port,
+    sameUserTransport ? user.port : undefined,
     DEFAULTS[transport.value],
   );
 
   const resolvedPort = port.value ?? DEFAULTS[transport.value];
+  const resolvedHost = host.value ?? "127.0.0.1";
   return {
     ok: true,
     value: {
       browserId,
       ...(browserPath.value ? { browserPath: browserPath.value } : {}),
+      ...(clientId.value ? { clientId: clientId.value } : {}),
       ...(profileId.value ? { profileId: profileId.value } : {}),
       ...(profilePath.value ? { profilePath: profilePath.value } : {}),
       transport: transport.value,
       port: resolvedPort,
-      endpoint: `http://127.0.0.1:${resolvedPort}`,
+      host: resolvedHost,
+      endpoint: `http://${resolvedHost}:${resolvedPort}`,
       sources: {
         browserId: browser.source,
         profileId: profileId.source,

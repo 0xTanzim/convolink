@@ -5,7 +5,7 @@ import { FakeBrowserPort } from "../fakes/fake-browser.js";
 import { FakeThreadStore } from "../fakes/fake-storage.js";
 import { LockService } from "../../src/core/services/lock.service.js";
 import { PolicyService } from "../../src/core/services/policy.service.js";
-import { ArtifactService } from "../../src/core/services/artifact.service.js";
+import { ResponseParserService } from "../../src/core/services/response-parser.service.js";
 import { StateJournalService } from "../../src/core/services/journal.service.js";
 import { TabManagerService } from "../../src/core/services/tab-manager.service.js";
 import { ComparisonCoordinator } from "../../src/core/services/comparison-coordinator.service.js";
@@ -45,7 +45,7 @@ describe("SessionOrchestrator Offline Resilience", () => {
       drivers: [],
       lockService,
       policyGate: new PolicyService(),
-      artifactService: new ArtifactService(),
+      responseParser: new ResponseParserService(),
       fileSink: fakeSink,
       journalService,
       threadStore: new FakeThreadStore(),

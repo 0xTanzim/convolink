@@ -5,7 +5,6 @@ import type {
   PlatformMetric,
   ArbitrationResult,
 } from "./comparison.types.js";
-import type { WorkspaceSinkPort } from "../ports/storage.port.js";
 
 export class ComparisonReportService {
   public computeMetrics(results: readonly ModelExecutionResult[]): PlatformMetric[] {
@@ -112,21 +111,6 @@ ${arbiterSection}
 
 ${rawSections}
 `;
-  }
-
-  public async saveNamespacedArtifacts(
-    results: readonly ModelExecutionResult[],
-    baseOutDir: string,
-    fileSink: WorkspaceSinkPort,
-  ): Promise<string[]> {
-    const saved: string[] = [];
-    for (const r of results) {
-      if (!r.artifacts || r.artifacts.length === 0) continue;
-      const platformDir = `${baseOutDir}/${r.platform}`;
-      const res = await fileSink.persist(r.artifacts, { outDir: platformDir, overwrite: true });
-      saved.push(...res.writtenFiles.map((f) => f.path));
-    }
-    return saved;
   }
 
   private formatPlatformName(platform: PlatformId): string {

@@ -34,10 +34,12 @@ const DESCRIPTORS: Readonly<Record<BrowserId, BrowserDescriptor>> = {
   brave: { id: "brave", displayName: "Brave", family: "chromium", debugSupport: "dedicated-profile-only" },
   edge: { id: "edge", displayName: "Microsoft Edge", family: "chromium", debugSupport: "dedicated-profile-only" },
   firefox: { id: "firefox", displayName: "Mozilla Firefox", family: "firefox", debugSupport: "single-session" },
+  "firefox-dev": { id: "firefox-dev", displayName: "Firefox Developer Edition", family: "firefox", debugSupport: "single-session" },
+  "firefox-beta": { id: "firefox-beta", displayName: "Firefox Beta", family: "firefox", debugSupport: "single-session" },
   zen: { id: "zen", displayName: "Zen Browser", family: "firefox", debugSupport: "single-session" },
 };
 
-const ORDER: readonly BrowserId[] = ["chrome", "brave", "edge", "chromium", "firefox", "zen"];
+const ORDER: readonly BrowserId[] = ["chrome", "brave", "edge", "chromium", "firefox-dev", "firefox-beta", "firefox", "zen"];
 
 export function describeBrowser(id: BrowserId): BrowserDescriptor {
   return DESCRIPTORS[id];

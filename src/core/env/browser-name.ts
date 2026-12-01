@@ -2,7 +2,10 @@ import type { BrowserAdapterId, BrowserFamily } from "../ports/browser.port.js";
 
 export type CanonicalBrowserId =
   | "chrome"
+  | "chromium"
   | "firefox"
+  | "firefox-dev"
+  | "firefox-beta"
   | "zen"
   | "brave"
   | "edge"
@@ -22,10 +25,10 @@ export function normalizeBrowserName(input?: string): CanonicalBrowserInfo {
   if (!raw || raw === "auto" || raw === "any" || raw === "default") {
     return {
       id: "auto",
-      displayName: "Auto (Chromium / Best Available)",
+      displayName: "Auto (Extension Bridge / Best Available)",
       family: "chromium",
-      transport: "raw-cdp",
-      defaultPort: 9222,
+      transport: "extension-bridge",
+      defaultPort: 9224,
     };
   }
 
@@ -33,6 +36,26 @@ export function normalizeBrowserName(input?: string): CanonicalBrowserInfo {
     return {
       id: "zen",
       displayName: "Zen Browser",
+      family: "firefox",
+      transport: "firefox-bidi",
+      defaultPort: 9223,
+    };
+  }
+
+  if (raw.includes("firefox") && (raw.includes("dev") || raw.includes("aurora"))) {
+    return {
+      id: "firefox-dev",
+      displayName: "Firefox Developer Edition",
+      family: "firefox",
+      transport: "extension-bridge",
+      defaultPort: 9224,
+    };
+  }
+
+  if (raw.includes("firefox") && raw.includes("beta")) {
+    return {
+      id: "firefox-beta",
+      displayName: "Firefox Beta",
       family: "firefox",
       transport: "firefox-bidi",
       defaultPort: 9223,
@@ -54,8 +77,8 @@ export function normalizeBrowserName(input?: string): CanonicalBrowserInfo {
       id: "brave",
       displayName: "Brave Browser",
       family: "chromium",
-      transport: "raw-cdp",
-      defaultPort: 9222,
+      transport: "extension-bridge",
+      defaultPort: 9224,
     };
   }
 
@@ -64,8 +87,18 @@ export function normalizeBrowserName(input?: string): CanonicalBrowserInfo {
       id: "edge",
       displayName: "Microsoft Edge",
       family: "chromium",
-      transport: "raw-cdp",
-      defaultPort: 9222,
+      transport: "extension-bridge",
+      defaultPort: 9224,
+    };
+  }
+
+  if (raw.includes("chromium")) {
+    return {
+      id: "chromium",
+      displayName: "Chromium",
+      family: "chromium",
+      transport: "extension-bridge",
+      defaultPort: 9224,
     };
   }
 
@@ -83,17 +116,15 @@ export function normalizeBrowserName(input?: string): CanonicalBrowserInfo {
     id: "chrome",
     displayName: "Google Chrome",
     family: "chromium",
-    transport: "raw-cdp",
-    defaultPort: 9222,
+    transport: "extension-bridge",
+    defaultPort: 9224,
   };
 }
 
 export function isGeckoBrowser(name?: string): boolean {
-  const norm = normalizeBrowserName(name);
-  return norm.family === "firefox";
+  return normalizeBrowserName(name).family === "firefox";
 }
 
 export function isChromiumBrowser(name?: string): boolean {
-  const norm = normalizeBrowserName(name);
-  return norm.family === "chromium";
+  return normalizeBrowserName(name).family === "chromium";
 }

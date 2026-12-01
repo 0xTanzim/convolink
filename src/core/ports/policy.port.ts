@@ -1,7 +1,8 @@
 export type RiskLabel =
   | "contains_shell_execution"
   | "contains_destructive_command"
-  | "contains_redacted_secret";
+  | "contains_redacted_secret"
+  | "potential_prompt_injection";
 
 export interface SanitizedPayload {
   readonly cleanText: string;

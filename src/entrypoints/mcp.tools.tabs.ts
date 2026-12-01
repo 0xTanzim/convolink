@@ -23,7 +23,7 @@ export async function handleListTabs(orchestrator: SessionOrchestrator): Promise
     )
     .join("\n");
   return {
-    text: text || "No open tabs found. Call convo_tab({ action: 'new', target: 'deepseek' }) to open one.",
+    text: text || "No open AI tabs found. Call convo_ask({ platform: 'deepseek', prompt: '...' }) to auto-open one.",
     structured,
   };
 }
@@ -42,13 +42,14 @@ export async function handleTab(
     const targetId = typeof args.targetId === "string" ? args.targetId.trim() : "";
     if (!targetId) {
       return {
-        text: "Error: targetId is required for action 'close'. Call convo_list_tabs to view active tab IDs.",
+        text: "Error: targetId is required for action 'close'. Call convo_context with action='tabs' to view active tab IDs.",
         isError: true,
         structured: {
           error: {
             code: "invalid-argument",
             message: "targetId is required for action 'close'.",
-            nextTool: "convo_list_tabs",
+            nextTool: "convo_context",
+            nextArgs: { action: "tabs" },
           },
         },
       };
@@ -102,13 +103,14 @@ export async function handleThread(
     const threadId = typeof args.threadId === "string" ? args.threadId.trim() : "";
     if (!threadId) {
       return {
-        text: "Error: threadId is required for action 'export'. Call convo_search to find historical thread IDs.",
+        text: "Error: threadId is required for action 'export'. Call convo_context with action='search' to find historical thread IDs.",
         isError: true,
         structured: {
           error: {
             code: "invalid-argument",
             message: "threadId is required for action 'export'.",
-            nextTool: "convo_search",
+            nextTool: "convo_context",
+            nextArgs: { action: "search" },
           },
         },
       };

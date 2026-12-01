@@ -12,6 +12,8 @@ import { buildCapabilities } from "./cli.doctor.js";
 import { failureEnvelope, printError, printJson, successEnvelope } from "./cli.output.js";
 import { fromIpcFailure } from "../core/errors/convo-error.js";
 import type { OutputFlags } from "./cli.query.js";
+import { createPalette, isRichTty } from "./ui/theme.js";
+import { renderBadge, renderCard, renderTable } from "./ui/primitives.js";
 export { handleHistory, handleResume, handleExport, handleSearch } from "./cli.storage.js";
 export { handleProfile } from "./cli.profile.js";
 
@@ -75,6 +77,40 @@ async function printHuman(
   resolution: { browserId: string; transport: string; endpoint: string } | null,
 ): Promise<void> {
   const platform = PlatformEnv.detect();
+  const rich = isRichTty();
+  if (rich) {
+    const p = createPalette(true);
+    const headerLines = [
+      `${p.bold("Host:")} ${platform.os}${platform.distro ? ` (${platform.distro})` : ""} · ${platform.arch}`,
+      `${p.bold("Target:")} ${resolution ? `${resolution.browserId} via ${resolution.transport}` : p.amber("unconfigured")}`,
+      `${p.bold("Transport:")} ${report.transportHealth.ok ? renderBadge(`ONLINE (${report.transportHealth.latencyMs}ms)`, "ok", true) : renderBadge("OFFLINE", "err", true)}`,
+      "",
+      ...capabilities.map((item) => {
+        const badge = item.state === "ok" ? p.green("✓") : p.red("✕");
+        const rem = item.remediation ? ` ${p.cyan(`→ ${item.remediation}`)}` : "";
+        return `${badge} ${p.bold(item.id.padEnd(15))} ${item.detail}${rem}`;
+      }),
+    ];
+    console.log(renderCard("ConvoLink Doctor", headerLines, { rich: true }));
+    if (report.tabs.length > 0) {
+      console.log("");
+      console.log(
+        renderTable(
+          ["Platform", "Status", "Title", "Target ID"],
+          report.tabs.map((tab) => [
+            tab.platformId ? tab.platformId.toUpperCase() : "OTHER",
+            tab.selectorsOk ? renderBadge("READY", "ok", true) : tab.platformId ? renderBadge("MISMATCH", "warn", true) : renderBadge("IGNORED", "muted", true),
+            tab.title.slice(0, 42),
+            tab.targetId,
+          ]),
+          { rich: true },
+        ),
+      );
+    }
+    console.log("");
+    return;
+  }
+
   console.log("🔍 ConvoLink Doctor\n");
   console.log(`[Host Environment] OS: ${platform.os}${platform.distro ? ` (${platform.distro})` : ""} | Arch: ${platform.arch}`);
   console.log(`[Browser Binary] ${resolution ? `${resolution.browserId} via ${resolution.transport}` : "NONE CONFIGURED"}\n`);
@@ -127,6 +163,28 @@ export async function handleList(
         managed: isManagedTabRef(tab),
       })),
     }));
+    return 0;
+  }
+
+  if (isRichTty()) {
+    const p = createPalette(true);
+    if (tabs.length === 0) {
+      console.log(renderCard("Open AI Tabs", [p.slate("No active AI tabs detected.")], { rich: true }));
+      return 0;
+    }
+    console.log(
+      renderTable(
+        ["#", "Platform", "Title", "Target ID", "URL"],
+        tabs.map((tab, idx) => [
+          p.cyan(String(idx + 1)),
+          tab.platformId ? p.green(tab.platformId.toUpperCase()) : p.slate("OTHER"),
+          tab.title.slice(0, 36),
+          tab.targetId,
+          p.slate(tab.url.slice(0, 48)),
+        ]),
+        { rich: true },
+      ),
+    );
     return 0;
   }
 

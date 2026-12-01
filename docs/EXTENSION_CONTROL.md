@@ -6,21 +6,25 @@ The Companion extension is the transport that drives a real, logged-in browser p
 
 | Profile | Transport | Command |
 |---|---|---|
-| Default profile (Chrome, Brave, Edge, Chromium) | `extension-bridge` | `convo setup` → Extension |
-| Dedicated debug profile | `raw-cdp` | `convo setup` → CDP, or `CONVOLINK_HOST` + `CONVOLINK_PORT` |
-| Firefox / Zen | `firefox-bidi` | `convo connect --firefox` |
+| Default profile (Chrome, Brave, Edge, Chromium, Firefox Dev) | `extension-bridge` | `convo init` → `convo use 1` |
+| Dedicated debug profile | `raw-cdp` | `convo init` / `CONVOLINK_HOST` + `CONVOLINK_PORT` |
+| Firefox Release / Beta / Zen | `firefox-bidi` | `convo connect --firefox` / `convo connect --zen` |
 
-## Protocol commands
+## Protocol v3 Commands
 
-Every command is bounded: it has a request id, a per-request timeout, and a structured success or error result. The extension never evaluates arbitrary JavaScript.
+Every command has a request id, a per-request timeout, and a structured success or error result. The extension never evaluates arbitrary JavaScript.
 
-### Connection
+### Connection & Streaming
 
 | Command | Purpose |
 |---|---|
-| `PING` | Liveness, version, protocol, build identifier |
+| `PING` | Liveness, version, protocol v3, build identifier |
 | `LIST_TABS` | AI-domain tabs with ownership and platform |
 | `TAB_INFO` | URL, title, window, active flag, ownership |
+| `PROBE_AUTH` | Live platform login/challenge probe |
+| `SUBMIT_AND_STREAM` | Single-hop push streaming (`STREAM_STATUS`, `STREAM_DELTA`, `GENERATION_DONE`) |
+| `CONTINUE_TURN` | Trigger continuation when generation truncates |
+| `PIN_MENTOR_TAB` | Pin active tab ownership from Side Panel / Popup |
 
 ### Probing
 

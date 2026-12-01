@@ -47,6 +47,12 @@ describe("ConvoError", () => {
       message: "already in use",
       remediation: "restart firefox",
       retryable: true,
+      next_actions: [
+        {
+          command: 'convo discuss --new "<prompt>"',
+          description: "Start a separate discussion thread instead of waiting",
+        },
+      ],
     });
   });
 

@@ -11,7 +11,7 @@ import type { PolicyGatePort, RiskLabel } from "../ports/policy.port.js";
 import type { ProgressPort } from "../ports/progress.port.js";
 import type { ThreadTarget } from "./setup/thread-target.js";
 import type { LockService } from "./lock.service.js";
-import type { ArtifactService, ExtractedArtifact } from "./artifact.service.js";
+import type { AdvisorySnippet, ResponseParserService } from "./response-parser.service.js";
 import type { WorkspaceSinkPort, ThreadStore } from "../ports/storage.port.js";
 import type { StateJournalService } from "./journal.service.js";
 import type { TabManagerService } from "./tab-manager.service.js";
@@ -52,8 +52,6 @@ export interface AskOptions {
   readonly toggles?: ToggleOptions;
   readonly files?: string[];
   readonly autoContinue?: boolean;
-  readonly writeFiles?: boolean;
-  readonly outDir?: string;
   readonly newChat?: boolean;
   readonly openTab?: boolean;
   readonly progress?: ProgressPort;
@@ -69,8 +67,8 @@ export interface AskResult {
   readonly elapsedMs: number;
   readonly riskLabels: readonly RiskLabel[];
   readonly redactedSecretsCount: number;
-  readonly artifacts?: readonly ExtractedArtifact[];
-  readonly writtenFiles?: readonly string[];
+  readonly snippets?: readonly AdvisorySnippet[];
+  readonly mermaidBlocks?: readonly string[];
   readonly canvasDocument?: CanvasDocument | null;
 }
 
@@ -79,7 +77,7 @@ export interface OrchestratorDependencies {
   readonly drivers: readonly PlatformPort[];
   readonly lockService: LockService;
   readonly policyGate: PolicyGatePort;
-  readonly artifactService?: ArtifactService;
+  readonly responseParser?: ResponseParserService;
   readonly fileSink?: WorkspaceSinkPort;
   readonly journalService?: StateJournalService;
   readonly threadStore?: ThreadStore;

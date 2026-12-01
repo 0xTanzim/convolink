@@ -8,9 +8,29 @@ export class PolicyService implements PolicyGatePort {
       regex: /\b([A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|AUTH)[A-Z0-9_]*)=(?:"([^"]+)"|'([^']+)'|([^\s"'`]+))/gi,
       replace: (_m, key: string) => `${key}=[REDACTED_SECRET]`,
     },
-    // OpenAI / general API keys (e.g. sk-proj-...)
+    // OpenAI / Anthropic / general API keys (sk-..., sk-ant-...)
     {
-      regex: /\bsk-[a-zA-Z0-9_-]{20,}\b/g,
+      regex: /\bsk-(?:ant-)?[a-zA-Z0-9_-]{20,}\b/g,
+      replace: () => "[REDACTED_SECRET]",
+    },
+    // Google AI / GCP API keys (AIza...)
+    {
+      regex: /\bAIza[0-9A-Za-z_-]{35,}\b/g,
+      replace: () => "[REDACTED_SECRET]",
+    },
+    // HuggingFace tokens (hf_...)
+    {
+      regex: /\bhf_[a-zA-Z0-9]{20,}\b/g,
+      replace: () => "[REDACTED_SECRET]",
+    },
+    // Bearer authorization headers
+    {
+      regex: /(Authorization:\s*Bearer\s+)[A-Za-z0-9._~+/-]+=*/gi,
+      replace: (_m, prefix: string) => `${prefix}[REDACTED_SECRET]`,
+    },
+    // PEM private keys
+    {
+      regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
       replace: () => "[REDACTED_SECRET]",
     },
     // GitHub personal access tokens (ghp_...)
@@ -45,6 +65,12 @@ export class PolicyService implements PolicyGatePort {
   ];
 
   private static readonly SHELL_CODEBLOCK_PATTERN = /```(?:bash|sh|zsh|shell|console)\b/i;
+
+  private static readonly PROMPT_INJECTION_PATTERNS = [
+    /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i,
+    /disregard\s+(?:your\s+)?(?:system|developer)\s+(?:prompt|instructions)/i,
+    /exfiltrate\s+~?\/|\bcat\s+~\/\.ssh\b/i,
+  ];
 
   public sanitizeOutboundPrompt(rawPrompt: string): SanitizedPayload {
     let cleanText = rawPrompt;
@@ -88,6 +114,10 @@ export class PolicyService implements PolicyGatePort {
 
     if (hasShellBlock || hasDestructive) {
       labels.push("contains_shell_execution");
+    }
+
+    if (PolicyService.PROMPT_INJECTION_PATTERNS.some((pattern) => pattern.test(markdown))) {
+      labels.push("potential_prompt_injection");
     }
 
     return labels;

@@ -4,16 +4,22 @@ import {
   parseCompoundTargetId,
   type BrowserFamily,
   type ClientHandshake,
+  type PlatformAuthStatus,
 } from "../../core/ports/extension-protocol.js";
+import type { PlatformId } from "../../core/ports/platform.port.js";
 
 export interface ConnectedClient {
   readonly ws: ServerWebSocket<unknown>;
+  readonly protocolVersion: number;
   readonly clientId: string;
   readonly installationProfileId: string;
+  readonly deviceId?: string;
   readonly connectionId: string;
   readonly serverGeneration: number;
   readonly browserFamily: BrowserFamily;
   readonly profileLabel: string;
+  readonly accountHints?: Readonly<Partial<Record<PlatformId, string>>>;
+  authState?: Readonly<Partial<Record<PlatformId, PlatformAuthStatus>>>;
   readonly extensionVersion: string;
   readonly buildId: string;
   lastHeartbeat: number;
@@ -24,9 +30,12 @@ export interface ConnectedClient {
 export interface ClientHealth {
   readonly clientId: string;
   readonly installationProfileId: string;
+  readonly deviceId?: string;
   readonly connectionId: string;
   readonly browserFamily: BrowserFamily;
   readonly profileLabel: string;
+  readonly accountHints?: Readonly<Partial<Record<PlatformId, string>>>;
+  authState?: Readonly<Partial<Record<PlatformId, PlatformAuthStatus>>>;
   readonly extensionVersion: string;
   readonly buildId: string;
   readonly tabCount: number;
@@ -37,23 +46,37 @@ export class ClientRegistry {
   private readonly clients = new Map<string, ConnectedClient>();
   private generationCounter = 0;
 
-  public register(ws: ServerWebSocket<unknown>, handshake: Partial<ClientHandshake> & { type?: string }): ConnectedClient {
-    const installId = handshake.installationProfileId || handshake.clientId || `client-${Date.now()}`;
+  public register(ws: ServerWebSocket<unknown>, handshake: Partial<ClientHandshake> & { type?: string; protocolVersion?: number }): ConnectedClient {
+    const rawInstallId = handshake.installationProfileId || handshake.clientId || `client-${Date.now()}`;
+    const existing = this.clients.get(rawInstallId);
+    const hasCollision =
+      existing &&
+      existing.ws !== ws &&
+      existing.connectionId !== handshake.connectionId &&
+      (existing.browserFamily !== (handshake.browserFamily || "chrome") ||
+        (typeof (existing.ws as { readyState?: number }).readyState !== "number" ||
+          (existing.ws as { readyState?: number }).readyState === 1));
+    const effectiveId = hasCollision
+      ? `${rawInstallId}-${handshake.browserFamily || "ext"}-${++this.generationCounter}`
+      : rawInstallId;
     const client: ConnectedClient = {
       ws,
-      clientId: handshake.clientId || installId,
-      installationProfileId: installId,
+      protocolVersion: Number(handshake.protocolVersion ?? 2),
+      clientId: hasCollision ? effectiveId : (handshake.clientId || effectiveId),
+      installationProfileId: effectiveId,
+      ...(handshake.deviceId ? { deviceId: handshake.deviceId } : {}),
       connectionId: handshake.connectionId || `conn-${Date.now()}`,
       serverGeneration: ++this.generationCounter,
       browserFamily: handshake.browserFamily || "chrome",
       profileLabel: handshake.profileLabel || "Default",
+      ...(handshake.authState ? { authState: handshake.authState } : {}),
       extensionVersion: handshake.extensionVersion || "0.0.0",
       buildId: handshake.buildId || "unknown",
       lastHeartbeat: Date.now(),
       tabs: [],
       tabsReported: false,
     };
-    this.clients.set(installId, client);
+    this.clients.set(effectiveId, client);
     return client;
   }
 
@@ -79,6 +102,15 @@ export class ClientRegistry {
   public touch(ws: ServerWebSocket<unknown>): void {
     for (const client of this.clients.values()) {
       if (client.ws === ws) client.lastHeartbeat = Date.now();
+    }
+  }
+
+  public updateAuthState(
+    ws: ServerWebSocket<unknown>,
+    authState: Readonly<Partial<Record<PlatformId, PlatformAuthStatus>>>,
+  ): void {
+    for (const client of this.clients.values()) {
+      if (client.ws === ws) client.authState = authState;
     }
   }
 
@@ -119,9 +151,11 @@ export class ClientRegistry {
     return this.getAll().map((client) => ({
       clientId: client.clientId,
       installationProfileId: client.installationProfileId,
+      ...(client.deviceId ? { deviceId: client.deviceId } : {}),
       connectionId: client.connectionId,
       browserFamily: client.browserFamily,
       profileLabel: client.profileLabel,
+      ...(client.authState ? { authState: client.authState } : {}),
       extensionVersion: client.extensionVersion,
       buildId: client.buildId,
       tabCount: client.tabs.length,

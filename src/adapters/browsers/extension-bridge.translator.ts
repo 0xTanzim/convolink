@@ -100,6 +100,13 @@ export function translateExpression(_targetId: string, expression: string): Tran
   const toggles = toggleContract(expression);
   if (toggles) return { type: "APPLY_TOGGLES", payload: { ...toggles } };
 
+  const modeMatch = expression.match(/\/\*\s*convolink:mode_toggles\s+(\{[\s\S]*?\})\s*\*\//);
+  if (modeMatch?.[1]) {
+    try {
+      return { type: "APPLY_MODE_AND_TOGGLES", payload: JSON.parse(modeMatch[1]) as Record<string, unknown> };
+    } catch {}
+  }
+
   const contract = selectorContract(expression);
   const requireContract = (label: string): SelectorContract => {
     if (!contract || !contract.composer) {

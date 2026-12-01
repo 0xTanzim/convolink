@@ -153,13 +153,92 @@ export function applyTogglesOp(
         missing.push(key);
         continue;
       }
-      const isSelected = (button.className || "").includes(selectedClass);
+      const isSelected =
+        (button.className || "").includes(selectedClass) ||
+        button.getAttribute("aria-pressed") === "true" ||
+        button.getAttribute("data-state") === "checked";
+      const isDisabled = button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true";
+      if (isDisabled) {
+        missing.push(key);
+        continue;
+      }
       if (isSelected === wanted.selected) continue;
       button.click();
       applied.push(key);
     }
 
     return { ok: missing.length === 0, applied, missing };
+  } catch (error) {
+    return { ok: false, error: String((error as Error)?.message ?? error) };
+  }
+}
+
+export function applyModeAndTogglesOp(modePayload: {
+  platform?: string;
+  tier?: string;
+  tools?: string[];
+  think?: boolean;
+  search?: boolean;
+}): ActionResult {
+  try {
+    const isActive = (el: Element): boolean =>
+      el.getAttribute("aria-pressed") === "true" ||
+      el.getAttribute("data-state") === "checked" ||
+      el.getAttribute("data-state") === "on" ||
+      (el.className || "").includes("selected");
+    const applied: string[] = [];
+
+    if (modePayload.tier) {
+      const picker = document.querySelector(
+        '[data-testid="model-switcher-dropdown-button"], button[data-test-id="bard-mode-menu-button"], button[data-testid="model-selector-dropdown"], button[aria-label*="model" i]',
+      ) as HTMLElement | null;
+      if (picker && !(picker.innerText || "").includes(modePayload.tier)) {
+        picker.click();
+        const opt = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], button'))
+          .find((el) => (el as HTMLElement).innerText?.trim().toLowerCase().includes(modePayload.tier!.toLowerCase())) as HTMLElement | undefined;
+        if (opt) {
+          opt.click();
+          applied.push(`tier:${modePayload.tier}`);
+        }
+      }
+    }
+
+    if (modePayload.think !== undefined) {
+      const thinkBtn = Array.from(document.querySelectorAll("button")).find((b) => {
+        const t = (b.innerText || "").trim().toLowerCase();
+        return t === "think" || t.includes("deepthink") || t.includes("thinking");
+      }) as HTMLElement | undefined;
+      if (thinkBtn && isActive(thinkBtn) !== modePayload.think) {
+        thinkBtn.click();
+        applied.push("think");
+      }
+    }
+
+    const wantedTools = Array.isArray(modePayload.tools) ? modePayload.tools : [];
+    for (const label of wantedTools) {
+      const direct = Array.from(document.querySelectorAll("button")).find((b) =>
+        (b.innerText || "").toLowerCase().includes(label.toLowerCase()),
+      ) as HTMLElement | undefined;
+      if (direct) {
+        if (!isActive(direct)) {
+          direct.click();
+          applied.push(label);
+        }
+        continue;
+      }
+      const plusBtn = document.querySelector(
+        'button[data-testid="composer-plus-btn"], button[data-testid="input-menu-plus"], button[aria-label*="Tools" i], button[aria-label*="Add" i], button.toolbox-drawer-button',
+      ) as HTMLElement | null;
+      if (plusBtn) plusBtn.click();
+      const menuItem = Array.from(document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], button')).find((el) =>
+        ((el as HTMLElement).innerText || "").toLowerCase().includes(label.toLowerCase()),
+      ) as HTMLElement | undefined;
+      if (menuItem) {
+        menuItem.click();
+        applied.push(label);
+      }
+    }
+    return { ok: true, applied };
   } catch (error) {
     return { ok: false, error: String((error as Error)?.message ?? error) };
   }

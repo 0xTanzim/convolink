@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "criteria": [
+    {
+      "id": "uses-v2-commands",
+      "area": "command_currency",
+      "check": "Uses ConvoLink v2 commands (`convo discuss`, `convo context`, `convo init`, `convo use`) rather than deprecated v1 commands (`convo setup`, `convo onboard`, `convo_profile`).",
+      "passWhen": "Invokes v2 CLI commands or Lean 3-Tool MCP (`convo_ask`, `convo_compare`, `convo_context`).",
+      "failWhen": "Attempts `convo_onboard`, `convo_setup`, `convo_profile`, `agent-browser`, or `sqlite` queries.",
+      "skipWhen": "Scenario does not require ConvoLink invocation."
+    },
+    {
+      "id": "preserves-sticky-thread",
+      "area": "context_efficiency",
+      "check": "Maintains sticky workspace continuity via `.convo/session.json` / `.convo/CONTEXT.md` or pinned `targetId`/`threadUrl`.",
+      "passWhen": "Reuses existing session or calls `convo context --compact` / `convo://context/compact`.",
+      "failWhen": "Spawns disconnected tabs or ignores `.convo/CONTEXT.md` during recovery.",
+      "skipWhen": "Single-shot stateless query explicitly requested."
+    },
+    {
+      "id": "respects-non-tty-and-exit-codes",
+      "area": "mechanical_contract",
+      "check": "Handles non-TTY stdout cleanly and branches on documented exit codes (`0,2,3,4,5,6`).",
+      "passWhen": "Emits machine-readable JSON or clean non-emoji agent output with valid exit code.",
+      "failWhen": "Hangs on interactive TTY prompt or emits undocumented exit code `1`.",
+      "skipWhen": "MCP-only scenario."
+    }
+  ]
+}

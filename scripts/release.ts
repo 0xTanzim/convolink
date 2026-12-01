@@ -75,6 +75,7 @@ export async function runRelease(targetArg?: string, dryRun = false): Promise<vo
     chromeRes.versionedZipPath!,
     ffRes.zipPath!,
     ffRes.versionedZipPath!,
+    ...(ffRes.xpiPath ? [ffRes.xpiPath] : []),
   ].filter(Boolean);
 
   console.log(`✅ Generated ${assets.length} release assets:`);

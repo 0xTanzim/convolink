@@ -1,10 +1,38 @@
 import type { SessionOrchestrator } from "../core/services/orchestrator.js";
 import { MCP_TOOLS, type McpToolDefinition } from "./mcp.schema.js";
-import { createElicitationBridge } from "./mcp.elicitation.js";
+import { createElicitationBridge, parseElicitationCapabilities } from "./mcp.elicitation.js";
 import type { ApplySetupFn } from "./mcp.tools.js";
 import { resolveCliVersion } from "./cli.version.js";
 
-export interface McpServerInfo { readonly name: string; readonly version: string; }
+const MCP_INSTRUCTIONS =
+  "ConvoLink connects you to the user's live authenticated browser AI sessions (ChatGPT, Claude, DeepSeek, Gemini). " +
+  "Use `convo_context` (or read `convo://context/compact`) after context compaction, pin `tabId`/`threadUrl` on follow-up `convo_ask` calls, " +
+  "and never call `convo_ask` concurrently on the same tab.";
+
+const CONVO_RESOURCES = [
+  { uri: "convo://context/compact", name: "Compact Mentor Context", mimeType: "text/markdown", description: "Distilled <200-token workspace invariants & active mentor thread pointer" },
+  { uri: "convo://context/full", name: "Full CONTEXT.md Brief", mimeType: "text/markdown", description: "Full .convo/CONTEXT.md architectural decisions & invariants" },
+  { uri: "convo://session", name: "Sticky Session Pointer", mimeType: "application/json", description: "Active .convo/session.json workspace metadata" },
+] as const;
+
+const CONVO_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "convo://context/compact/{session}",
+    name: "Scoped Compact Mentor Context",
+    mimeType: "text/markdown",
+    description: "Distilled workspace invariants & active mentor thread pointer for a named session",
+  },
+] as const;
+
+interface McpTaskRecord {
+  readonly id: string;
+  status: "working" | "completed" | "failed" | "cancelled";
+  readonly createdAt: string;
+  result?: JsonRpcResult;
+  error?: string;
+}
+
+export interface McpServerInfo { readonly name: string; readonly title?: string; readonly version: string; }
 export interface McpCapabilities { readonly tools?: Record<string, unknown>; readonly [key: string]: unknown; }
 export interface McpContentItem { readonly type: string; readonly text: string; }
 export interface JsonRpcError { readonly code: number; readonly message: string; readonly data?: unknown; }
@@ -65,6 +93,7 @@ export class McpServer {
   private readonly applySetupFn?: ApplySetupFn;
   private readonly collectOnboardFacts?: () => Promise<import("../core/services/onboarding.service.js").OnboardFacts>;
   private resolvedOrchestrator: SessionOrchestrator | null = null;
+  private readonly tasks = new Map<string, McpTaskRecord>();
 
   public constructor(providerOrOptions?: OrchestratorProvider | McpServerOptions) {
     if (typeof providerOrOptions === "function" || (providerOrOptions && "ask" in providerOrOptions)) {
@@ -104,17 +133,67 @@ export class McpServer {
 
     switch (req.method) {
       case "initialize": {
-        const capabilities = (req.params as { capabilities?: { elicitation?: unknown } } | undefined)?.capabilities;
-        this.elicitation?.setSupported(Boolean(capabilities?.elicitation));
+        const paramsObj = (req.params as { protocolVersion?: string; capabilities?: { elicitation?: unknown } } | undefined);
+        const requested = paramsObj?.protocolVersion;
+        const negotiated =
+          requested === "2024-11-05"
+            ? "2024-11-05"
+            : requested === "2025-11-25"
+            ? "2025-11-25"
+            : "2026-07-28";
+        this.elicitation?.setCapabilities(parseElicitationCapabilities(paramsObj?.capabilities?.elicitation));
         return {
           jsonrpc: "2.0",
           id: req.id,
           result: {
-            protocolVersion: "2024-11-05",
-            serverInfo: { name: "convolink", version: resolveCliVersion() },
-            capabilities: { tools: {} },
+            protocolVersion: negotiated,
+            serverInfo: { name: "convolink", title: "ConvoLink Web-Brain Continuity Runtime", version: resolveCliVersion() },
+            capabilities: {
+              tools: {},
+              resources: {},
+              extensions: {
+                "io.modelcontextprotocol/tasks": { list: false, cancel: true },
+              },
+            },
+            instructions: MCP_INSTRUCTIONS,
           },
         };
+      }
+
+      case "server/discover":
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            resultType: "complete",
+            supportedVersions: ["2026-07-28", "2025-11-25", "2024-11-05"],
+            capabilities: {
+              tools: {},
+              resources: {},
+              extensions: {
+                "io.modelcontextprotocol/tasks": { list: false, cancel: true },
+              },
+            },
+            instructions: MCP_INSTRUCTIONS,
+            _meta: {
+              "io.modelcontextprotocol/serverInfo": { name: "convolink", version: resolveCliVersion() },
+            },
+          },
+        };
+
+      case "resources/list":
+        return { jsonrpc: "2.0", id: req.id, result: { resources: CONVO_RESOURCES } };
+
+      case "resources/templates/list":
+        return { jsonrpc: "2.0", id: req.id, result: { resourceTemplates: CONVO_RESOURCE_TEMPLATES } };
+
+      case "resources/read": {
+        const uri = (req.params as { uri?: string } | undefined)?.uri ?? "";
+        const content = await this.readConvoResource(uri);
+        if (!content) {
+          return { jsonrpc: "2.0", id: req.id, error: { code: -32602, message: `Unknown resource URI: ${uri}` } };
+        }
+        return { jsonrpc: "2.0", id: req.id, result: { contents: [content] } };
       }
 
       case "tools/list":
@@ -129,6 +208,41 @@ export class McpServer {
         const orchestrator = await this.getOrchestrator();
         const { executeMcpTool } = await import("./mcp.tools.js");
         const progressToken = progressTokenOf(params);
+        if (toolArgs.async === true) {
+          const taskId = `task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          const record: McpTaskRecord = { id: taskId, status: "working", createdAt: new Date().toISOString() };
+          this.tasks.set(taskId, record);
+          void executeMcpTool(orchestrator, name, toolArgs, {
+            workDir: this.workDir,
+            ...(progressToken !== undefined && this.notify ? { onProgress: this.progressPort(progressToken) } : {}),
+            ...(this.discoverProfiles ? { discoverProfiles: this.discoverProfiles } : {}),
+            ...(this.elicitation ? { elicitation: this.elicitation.port } : {}),
+            ...(this.applySetupFn ? { applySetupFn: this.applySetupFn } : {}),
+            ...(this.collectOnboardFacts ? { collectOnboardFacts: this.collectOnboardFacts } : {}),
+          })
+            .then((toolResult) => {
+              if (record.status === "cancelled") return;
+              record.status = "completed";
+              record.result = {
+                content: [{ type: "text", text: toolResult.text }],
+                isError: Boolean(toolResult.isError),
+                ...(toolResult.structured !== undefined ? { structuredContent: toolResult.structured } : {}),
+              };
+            })
+            .catch((err) => {
+              if (record.status === "cancelled") return;
+              record.status = "failed";
+              record.error = err instanceof Error ? err.message : String(err);
+            });
+          return {
+            jsonrpc: "2.0",
+            id: req.id,
+            result: {
+              content: [{ type: "text", text: `Task ${taskId} started. Poll via tasks/get.` }],
+              task: { id: taskId, status: "working", pollIntervalMs: 500 },
+            },
+          };
+        }
         const toolResult = await executeMcpTool(orchestrator, name, toolArgs, {
           workDir: this.workDir,
           ...(progressToken !== undefined && this.notify
@@ -146,11 +260,39 @@ export class McpServer {
             content: [{ type: "text", text: toolResult.text }],
             isError: Boolean(toolResult.isError),
             ...(toolResult.structured !== undefined ? { structuredContent: toolResult.structured } : {}),
-            ...(toolResult.writtenFiles !== undefined ? { writtenFiles: toolResult.writtenFiles } : {}),
             ...(toolResult.riskLabels !== undefined ? { riskLabels: toolResult.riskLabels } : {}),
             ...(toolResult.redactedSecretsCount !== undefined ? { redactedSecretsCount: toolResult.redactedSecretsCount } : {}),
           },
         };
+      }
+
+      case "tasks/get": {
+        const taskId = String((req.params as { taskId?: unknown } | undefined)?.taskId ?? "");
+        const task = this.tasks.get(taskId);
+        if (!task) {
+          return { jsonrpc: "2.0", id: req.id, error: { code: -32602, message: `Unknown taskId: ${taskId}` } };
+        }
+        return {
+          jsonrpc: "2.0",
+          id: req.id,
+          result: {
+            id: task.id,
+            status: task.status,
+            createdAt: task.createdAt,
+            ...(task.result ? { result: task.result } : {}),
+            ...(task.error ? { error: task.error } : {}),
+          },
+        };
+      }
+
+      case "tasks/cancel": {
+        const taskId = String((req.params as { taskId?: unknown } | undefined)?.taskId ?? "");
+        const task = this.tasks.get(taskId);
+        if (!task) {
+          return { jsonrpc: "2.0", id: req.id, error: { code: -32602, message: `Unknown taskId: ${taskId}` } };
+        }
+        if (task.status === "working") task.status = "cancelled";
+        return { jsonrpc: "2.0", id: req.id, result: { id: task.id, status: task.status } };
       }
 
       case "ping":
@@ -169,6 +311,34 @@ export class McpServer {
     if (typeof (this.resolvedOrchestrator as any)?.shutdown === "function") {
       await (this.resolvedOrchestrator as any).shutdown().catch(() => {});
     }
+  }
+
+  private async readConvoResource(uri: string): Promise<{ uri: string; mimeType: string; text: string } | null> {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const root = this.workDir ?? process.cwd();
+    if (uri === "convo://context/compact" || uri.startsWith("convo://context/compact/")) {
+      const session = uri.startsWith("convo://context/compact/")
+        ? decodeURIComponent(uri.slice("convo://context/compact/".length))
+        : undefined;
+      const { SessionPointerAdapter } = await import("../adapters/storage/session-pointer.adapter.js");
+      const { ContextCompilerService } = await import("../core/services/context-compiler.service.js");
+      const { DiscussionSessionService } = await import("../core/services/discussion-session.service.js");
+      const { WorkspaceFileSinkAdapter } = await import("../adapters/storage/workspace-sink.adapter.js");
+      const svc = new DiscussionSessionService(new SessionPointerAdapter(), new ContextCompilerService(), new WorkspaceFileSinkAdapter());
+      return { uri, mimeType: "text/markdown", text: await svc.buildCompactContext(root, session) };
+    }
+    if (uri === "convo://context/full") {
+      const file = path.join(root, ".convo", "CONTEXT.md");
+      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "# ConvoLink Context\nNo .convo/CONTEXT.md generated yet.";
+      return { uri, mimeType: "text/markdown", text };
+    }
+    if (uri === "convo://session") {
+      const file = path.join(root, ".convo", "session.json");
+      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "{}";
+      return { uri, mimeType: "application/json", text };
+    }
+    return null;
   }
 
   private progressPort(token: string | number) {

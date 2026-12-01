@@ -41,7 +41,15 @@ export async function queryCdpTargets(host: string, port: number): Promise<TabDe
   if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
   const rawTargets = (await res.json()) as CdpTarget[];
   return rawTargets
-    .filter((t) => t.type === "page" && !t.url.startsWith("chrome://") && !t.url.startsWith("chrome-extension://"))
+    .filter(
+      (t) =>
+        t.type === "page" &&
+        t.url &&
+        t.url !== "about:blank" &&
+        !t.url.startsWith("chrome://") &&
+        !t.url.startsWith("chrome-search://") &&
+        !t.url.startsWith("chrome-extension://"),
+    )
     .map((t) => {
       let wsUrl = t.webSocketDebuggerUrl;
       if (wsUrl && host !== "127.0.0.1" && host !== "localhost") {

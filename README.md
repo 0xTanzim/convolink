@@ -472,16 +472,13 @@ convo ask --platform chatgpt "Explain the architecture of this project."
 
 ## Browser setup and support
 
-Run `convo setup` once per project. It lists the browsers and profiles it can see,
-lets you pick with arrow keys, mouse, or by typing, verifies the choice against the
-real session, and writes `.convo/config.json`. Later commands reuse it; no flags
-and no guessing.
+Run `convo init` once per project to inspect the live Auth Readiness Matrix across browsers and profiles, then bind in one command with `convo use <idx>` (or `convo init --auto`):
 
 ```bash
-convo setup                # interactive: browser -> profile -> verify -> save
-convo setup --show         # what is configured, and where each value came from
-convo setup --browser=zen --profile=/home/you/.zen/abc.default  # non-interactive (agents)
-convo setup --reset        # forget the selection
+convo init --json                          # inspect live extensions & authenticated platforms
+convo init --auto --json                   # auto-bind when unambiguous authenticated candidate exists
+convo use 1 --chatgpt 2                    # bind default #1, override chatgpt -> #2 (.convo/config.json v2)
+convo ext install-host                     # register Native Messaging host (convo-host) for auto-wake
 ```
 
 | Browser | Recommended transport | Profile behavior |
@@ -599,42 +596,18 @@ or its [raw Markdown version](https://raw.githubusercontent.com/0xTanzim/convoli
 
 ## Agent setup and onboarding
 
-On a new workspace, an agent needs to know whether the browser is paired, which profile to
-use, and what step is still required. `convo onboard --json` reports readiness and gives
-the next action in a format agents can process.
+ConvoLink v2 is **CLI-first** with zero setup gates: if Companion Extension v2 is running on `:9224`, `convo discuss` / `convo ask` auto-detects it. For multi-browser routing or explicit readiness checks, use `convo init --json` and `convo use <idx>`.
 
-### 1. Check readiness and get the next step
+### 1. Check live auth readiness and workspace context
 
 ```bash
-convo onboard --json
-# If `convo` is not on PATH yet (fresh machine), the same command is:
-bunx convolink@latest onboard --json
+convo init --json
+convo context --compact
+convo --schema
 ```
 
-```json
-{
-  "ok": false,
-  "data": {
-    "steps": [
-      { "id": "daemon", "status": "done" },
-      { "id": "extension", "status": "todo", "action": { "kind": "user", "instruction": "Open chrome://extensions … Token: 43a5…" } },
-      { "id": "profile", "status": "todo" }
-    ],
-    "nextAction": { "kind": "user", "instruction": "…", "why": "Only a human can load the unpacked extension." },
-    "requiresUserSelection": { "question": "Which browser profile should ConvoLink drive?", "options": ["Personal <you@example.com> (chrome)"] }
-  }
-}
-```
-
-`nextAction.kind` is `command` (the agent runs it), `user` (print the instruction and stop) or
-`tool` (call that MCP tool). Repeat until `ok: true`. This is also exposed as the
-`convo_onboard` MCP tool.
-
-**Never hand-edit `.convo/config.json`.** The profile is a human decision; `onboard` returns
-the choice, and `convo profile select` writes it.
-
-Exit codes are the contract: `0` ok, `2` configuration, `3` transport down, `4` **a human
-must act in the browser**, `5` reached but not ready, `6` internal.
+Exit codes are the contract: `0` ok, `2` configuration/argument error, `3` transport offline, `4` **a human
+must act in the browser** (or session busy), `5` reached but not ready, `6` internal.
 
 ### 2. Install the ConvoLink agent skill
 
@@ -697,48 +670,40 @@ ConvoLink provides both a complete **19-command CLI suite** for terminal workflo
 | **7** | `back` | `convo back [targetId]` | Navigate active browser tab backward in browser session history. |
 | **8** | `undo` | `convo undo [targetId]` | Recover from an accidental chat reset by rolling back to previous checkpoint URL. |
 | **9** | `history` | `convo history [targetId]` | Inspect timestamped session checkpoints and thread navigation history. |
-| **10** | `resume` | `convo resume <threadId>` | Rehydrate past conversation thread from SQLite ledger into live browser tab. |
-| **11** | `export` | `convo export <threadId> [--format]` | Dump durable conversation ledger into Markdown or structured JSON. |
-| **12** | `search` | `convo search <query> [--limit]` | Full-text FTS5 search across all past turns, prompts, and extracted code. |
-| **13** | `profile list` | `convo profile list` | Discover local Google Chrome, Brave, and Edge profiles with Google account emails. |
-| **14** | `profile select` | `convo profile select <id\|email>` | Persist selected browser profile in workspace `.convo/config.json`. |
-| **15** | `ext pair` | `convo ext pair [--rotate]` | Generate and display cryptographic token for zero-flag Companion Extension. |
-| **16** | `clean` | `convo clean` | Self-heal by terminating orphan ghost Chrome processes and stale mutex locks. |
-| **17** | `onboard` | `convo onboard [--json]` | Report readiness (daemon, pairing, profile, transport) and the single next step, with agent-branchable exit codes. |
-| **18** | `skill` | `convo skill install --harness <name>` | Write the ConvoLink agent skill into the harness's skill directory. |
+| **10** | `resume` | `convo resume <threadId>` | Re-open a bookmarked thread URL from `.convo/session.json` / bookmarks in the browser. |
+| **11** | `export` | `convo export <threadId> [--format]` | Export live browser conversation as Markdown or structured JSON. |
+| **12** | `search` | `convo search <query> [--limit]` | Search thread bookmarks and `.convo/CONTEXT.md` briefs. |
+| **13** | `discuss` | `convo discuss "<prompt>" [--diff] [--files] [--review] [--stream]` | Primary sticky mentor thread updating `.convo/session.json` & `.convo/CONTEXT.md`. |
+| **14** | `context` | `convo context [--compact] [--json]` | Print distilled `<200`-token workspace invariants and active session pointer. |
+| **15** | `ext` | `convo ext <pair\|status\|install-host\|install-firefox>` | Manage Companion Extension v2, Native Messaging (`convo-host`), and Firefox Dev `.xpi`. |
+| **16** | `clean` | `convo clean` | Self-heal by terminating orphan ghost browser processes and stale mutex locks. |
+| **17** | `init / use` | `convo init [--auto] [--json]` · `convo use <idx>` | Inspect live Auth Readiness Matrix and bind workspace browser/platforms in 1 step. |
+| **18** | `skill` | `convo skill install --harness <name\|all> [--with-hooks]` | Install `SKILL.md` and compaction-recovery hooks across coding agent harnesses. |
 | **19** | `daemon` | `convo daemon [status\|start\|stop]` | Manage the background bridge daemon that owns port 9224. |
-| **+** | `mcp` | `convo mcp [--idle-timeout]` | Launch Model Context Protocol (MCP) JSON-RPC 2.0 stdio server for agents. |
+| **+** | `mcp` | `convo mcp` | Launch Lean 3-Tool Model Context Protocol (`2025-11-25` / `2026-07-28`) stdio server. |
 
 ---
 
-### MCP tools
+### Lean 3-Tool MCP Server
 
-*Detailed Reference: [MCP Reference (Web)](https://0xtanzim.github.io/convolink/integrations/mcp/) • [Raw Markdown](https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/MCP_REFERENCE.md)*
+*Detailed Reference: [MCP Reference](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md) · Supports `server/discover` (`2026-07-28`), `outputSchema`, and `convo://context/compact` resources.*
 
 | Tool | Autonomous Agent Role | Key Parameters |
 |:---|:---|:---|
-| `convo_onboard` | Readiness report plus the single next step (`command` / `user` / `tool`). Call this first, and again after acting on it. | *(none)* |
-| `convo_status` | Resolved browser, profile, transport and endpoint for the project, with the source of each value. | *(none)* |
-| `convo_setup` | Persist browser + profile. Called with no arguments it returns the profile choice, or asks the user directly when the client supports elicitation. | `browser?`, `profile?`, `transport?`, `verifyTab?` |
-| `convo_ask` | Dispatch prompts to active web AI tab, stream responses, and auto-extract code artifacts (`// filepath:`). | `prompt`, `platform?`, `targetId?`, `writeFiles?`, `outDir?`, `newChat?`, `openTab?`, `think?`, `search?` |
-| `convo_compare` | Multi-model consensus: broadcast across models in parallel with Stage 2 Technical Arbiter synthesis. | `prompt`, `platforms?`, `arbitrate?`, `arbiter?` |
-| `convo_doctor` | Inspect connection health and open AI tabs. Pass `fix: true` to self-heal stale mutex locks and ghost processes. | `fix?` |
-| `convo_list_tabs` | Discover active AI tabs (ChatGPT, Claude, DeepSeek, Gemini) without window-focus theft. | *(none)* |
-| `convo_tab` | Tab lifecycle management: spawn background tab (`new`), close tab (`close`), navigate back (`back`), or undo reset (`undo`). | `action: "new" \| "close" \| "back" \| "undo"`, `target?`, `targetId?` |
-| `convo_search` | Full-text search (SQLite FTS5) across historical turns, architectural decisions, and extracted code artifacts. | `query`, `limit?` |
-| `convo_thread` | Thread management: export conversation history to Markdown/JSON (`export`), resume thread (`resume`), or view checkpoints (`history`). | `action: "export" \| "resume" \| "history"`, `threadId?`, `targetId?`, `format?` |
-| `convo_profile` | Multi-browser profile management: discover Chrome/Edge/Brave profiles (`list`) or bind workspace to profile (`select`). | `action: "list" \| "select"`, `target?` |
+| `convo_ask` | Validate, debug, or query a live web AI tab, update `.convo/CONTEXT.md`, and extract code artifacts (`// filepath:`). | `prompt`, `platform?`, `targetId?`, `threadUrl?`, `writeFiles?`, `outDir?`, `newChat?`, `openTab?`, `think?`, `search?`, `workspaceRoot?` |
+| `convo_compare` | Multi-model consensus: broadcast across models in parallel (including per-platform split routing) with Stage 2 Arbiter synthesis. | `prompt`, `platforms?`, `arbitrate?`, `arbiter?`, `threads?`, `continue?`, `workspaceRoot?` |
+| `convo_context` | Read-only lookup: distilled `.convo/CONTEXT.md` brief (`context`), open AI tabs (`tabs`), bookmark search (`search`), live thread export (`export`), or config (`status`). | `action?`, `query?`, `threadId?`, `format?`, `compact?`, `workspaceRoot?` |
 
 ---
 
 ## Documentation for AI tools and crawlers
 
-If you are an AI agent, indexing bot, or automated crawler reading this repository, direct Markdown documentation is available at:
-- **AI Coding Harnesses Guide (Raw):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/AI_HARNESSES.md`
-- **CLI Reference (Raw):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/CLI_REFERENCE.md`
-- **11-Tool MCP Specification (Raw):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/MCP_REFERENCE.md`
-- **Architecture Masterplan (Raw):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/ARCHITECTURE.md`
-- **Architecture Decision Records (Raw):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/docs/ADR.md`
+If you are an AI agent, indexing bot, or automated crawler reading this repository, primary v2 Markdown references are available at:
+- **CLI-First Agent Skill (`SKILL.md`):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/SKILL.md`
+- **LLM Context Index (`llms.txt` & `llms-full.txt`):** `https://raw.githubusercontent.com/0xTanzim/convolink/main/llms.txt`
+- **CLI Reference:** `https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/references/cli.md`
+- **Lean 3-Tool MCP Reference:** `https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/references/mcp.md`
+- **Browsers & Transports:** `https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/references/browsers.md`
 
 ---
 

@@ -1,147 +1,74 @@
-# ConvoLink Browser Automation Reference: Firefox, Zen Browser & Chromium
+# ConvoLink v2 Browser Transports Reference
 
-ConvoLink supports both the **Gecko engine** (Mozilla Firefox, Zen Browser) and the **Chromium engine** (Google Chrome, Brave, Microsoft Edge, Chromium).
-
----
-
-## 1. Supported Browsers & Transports
-
-| Browser | Engine | Recommended Transport | Port | Direct Dev Transport | Port |
-|---|---|---|---|---|---|
-| **Mozilla Firefox** | Gecko | `extension-bridge` | `9224` | `firefox-bidi` | `9223` |
-| **Zen Browser** | Gecko | `extension-bridge` | `9224` | `firefox-bidi` | `9223` |
-| **Google Chrome** | Chromium | `extension-bridge` | `9224` | `raw-cdp` | `9222` |
-| **Brave Browser** | Chromium | `extension-bridge` | `9224` | `raw-cdp` | `9222` |
-| **Microsoft Edge** | Chromium | `extension-bridge` | `9224` | `raw-cdp` | `9222` |
-| **Chromium** | Chromium | `extension-bridge` | `9224` | `raw-cdp` | `9222` |
-
-> **Recommendation:** Always default to `extension-bridge`. It operates seamlessly inside the user's everyday logged-in browser session across all platforms without debug flags, session lockouts, or profile duplication.
+ConvoLink v2 operates with **three first-class transports**: `extension-bridge`, `firefox-bidi`, and `raw-cdp`.
 
 ---
 
-## 2. Gecko Engine: Firefox & Zen Browser
+## 1. Transport Matrix
 
-### Profile Auto-Discovery
-ConvoLink parses `profiles.ini` to discover profiles and extract signed-in user emails:
+| Browser / Engine | Default Transport | Port / Channel | Fallback / Direct Dev |
+|---|---|---|---|
+| **Google Chrome / Brave / Edge / Chromium** | `extension-bridge` (MV3 v3 + Native Messaging) | `:9224` + `com.convolink.bridge` | `raw-cdp` (`:9222`) |
+| **Firefox Developer Edition / Nightly / ESR** | `extension-bridge` (Persistent sideload `.xpi`) | `:9224` + `com.convolink.bridge` | `firefox-bidi` (`:9223`) |
+| **Firefox Release / Firefox Beta / Zen Browser** | `firefox-bidi` (Persistent without unsigned `.xpi` wipe) | `:9223` | `extension-bridge` (with AMO-signed `.xpi` or temporary debug load) |
 
-- **Firefox Locations:**
-  - Linux: `~/.mozilla/firefox/profiles.ini`
-  - macOS: `~/Library/Application Support/Firefox/profiles.ini`
-  - Windows: `%APPDATA%\Mozilla\Firefox\profiles.ini`
-- **Zen Browser Locations:**
-  - Linux (Native): `~/.zen/profiles.ini`
-  - Linux (Flatpak): `~/.var/app/app.zen_browser.zen/.zen/profiles.ini`
-  - macOS: `~/Library/Application Support/zen/profiles.ini`
-  - Windows: `%APPDATA%\zen\profiles.ini`
+> **Why Firefox BiDi stays first-class:** Mozilla Firefox Release and Firefox Beta enforce add-on signatures and ignore `xpinstall.signatures.required=false`, wiping unpacked `about:debugging` temporary extensions on browser restart. Use `firefox-bidi` (`--remote-debugging-port 9223`) or Firefox Developer Edition (`convo ext install-firefox --channel firefox-dev`) for persistent automation.
 
-### Companion Extension Installation (Firefox & Zen)
-1. Run `convo ext pair` (or check `convo onboard --json`) to retrieve the 32-byte cryptographic pairing token.
-2. In Firefox or Zen Browser, navigate to:
-   ```text
-   about:debugging#/runtime/this-firefox
+---
+
+## 2. Companion Extension v2 (`extension-bridge`, port `:9224`)
+
+1. Build or locate the MV3 bundle:
+   ```bash
+   bun run build:extension
+   # Chromium unpacked: extensions/convolink-companion/.output/chrome-mv3
+   # Firefox zip/xpi:   extensions/convolink-companion/.output/convolink-companion-firefox.xpi
    ```
-3. Click **"Load Temporary Add-on..."**.
-4. Browse to your ConvoLink installation and select:
-   ```text
-   extensions/convolink-companion/.output/firefox-mv3/manifest.json
+2. Pair via Native Messaging (auto-pairs without copying tokens manually) or popup token:
+   ```bash
+   convo ext install-host      # Installs NativeMessagingHosts manifests + Rust convo-host
+   convo ext pair              # Shows cryptographic token if manual pairing is preferred
    ```
-   *(or the packaged `convolink-companion-firefox-v1.3.0.zip`)*.
-5. Click the ConvoLink Companion puzzle icon in the browser toolbar, paste the pairing token, and click **Connect**.
-6. ConvoLink is now linked to your live Firefox or Zen session.
-
-### Direct Debugging Port (Alternative: Dev Profile)
-If running a dedicated automation profile without the extension:
-```bash
-# Launch Firefox with WebDriver BiDi remote debugging port
-firefox --remote-debugging-port 9223 -P <profile-name>
-
-# Launch Zen Browser with WebDriver BiDi remote debugging port
-zen --remote-debugging-port 9223 -P <profile-name>
-```
-
-### Zen Browser Hibernated Workspaces & Tab Visibility
-Zen Browser employs aggressive tab unloading and workspace separation:
-- **BiDi Transport (`:9223`):** W3C WebDriver BiDi only enumerates awake/active browsing contexts. Dormant tabs in inactive workspaces do not appear in `convo_list_tabs`. However, calling `convo ask -p deepseek "..."` will automatically create a new tab if no awake tab is found.
-- **Extension Bridge (`:9224`, Recommended):** Uses WebExtensions `browser.tabs.query({})`, retaining visibility across all workspaces even when tabs are unloaded.
-- **Single-Session Daemon Invariant:** Gecko WebDriver BiDi strictly enforces `max_sessions: 1`. ConvoLink automatically routes all agent and CLI access through the persistent ConvoLink Daemon to prevent session contention and port conflicts.
-Then configure ConvoLink:
-```bash
-convo setup --browser zen --transport firefox-bidi --port 9223 --save-only
-```
+3. In **Chromium (`chrome://extensions`)**, enable **Developer mode** → **Load unpacked** → select `extensions/convolink-companion/.output/chrome-mv3`.
+   - Manifest includes a pinned RSA `key` so Extension ID `ekphllhfkdmlbfjkkdldpccmkdjkjklg` stays stable for Native Messaging (`com.convolink.bridge`).
+4. In **Firefox Developer Edition**:
+   ```bash
+   convo ext install-firefox --channel firefox-dev
+   ```
+   *(Copies `convolink-companion-firefox.xpi` to `<profile>/extensions/companion@convolink.local.xpi` and sets `user_pref("xpinstall.signatures.required", false);` in `user.js`.)*
 
 ---
 
-## 3. Chromium Engine: Chrome, Brave, Edge
+## 3. Direct WebDriver BiDi (`firefox-bidi`, port `:9223`) & Raw CDP (`raw-cdp`, port `:9222`)
 
-### Companion Extension Installation (Chrome, Brave, Edge)
-1. Run `convo ext pair` to obtain the token.
-2. In Chrome, Brave, or Edge, navigate to:
-   ```text
-   chrome://extensions
-   ```
-3. Enable **Developer mode** (toggle in top-right corner).
-4. Click **Load unpacked** and select:
-   ```text
-   extensions/convolink-companion/.output/chrome-mv3
-   ```
-5. Click the ConvoLink toolbar icon, paste the token, and click **Connect**.
-
-### Direct CDP Debugging Port (Alternative: Dev Profile)
-> **Note:** Starting in Chrome 136+, connecting direct CDP to the default user profile is blocked by Chromium security. Direct CDP requires a separate dedicated directory:
-```bash
-google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/convo-chrome-dev
-```
-Then configure ConvoLink:
-```bash
-convo setup --browser chrome --transport raw-cdp --port 9222 --save-only
-```
+- **Firefox Beta / Release / Zen via BiDi:**
+  ```bash
+  firefox --remote-debugging-port=9223 -P <profile>
+  # or
+  zen --remote-debugging-port=9223 -P <profile>
+  ```
+- **Chromium via Raw CDP:**
+  *(Chrome 136+ blocks remote debugging against the default user-data directory; pass an explicit `--user-data-dir`.)*
+  ```bash
+  google-chrome --remote-debugging-port=9222 --user-data-dir=/tmp/convo-chrome-dev
+  ```
 
 ---
 
-## 4. Setup Commands Matrix
+## 4. Per-Platform Multi-Browser Routing (`.convo/config.json` v2)
 
-### CLI Declarative Setup
+Bind different browsers/profiles per AI platform in one workspace command:
 ```bash
-# Mozilla Firefox (Extension Bridge)
-convo setup --browser firefox --transport extension-bridge --save-only
-
-# Zen Browser (Extension Bridge)
-convo setup --browser zen --transport extension-bridge --save-only
-
-# Zen Browser (WebDriver BiDi Direct Port)
-convo setup --browser zen --transport firefox-bidi --port 9223 --save-only
-
-# Google Chrome (Extension Bridge)
-convo setup --browser chrome --transport extension-bridge --save-only
-
-# Brave Browser (Extension Bridge)
-convo setup --browser brave --transport extension-bridge --save-only
+convo init --json
+convo use 1 --chatgpt 2 --claude 3
 ```
-
-### MCP Declarative Setup
-```typescript
-// Configure Zen Browser via MCP
-await convo_setup({
-  browser: "zen",
-  transport: "extension-bridge",
-  saveOnly: true,
-});
-
-// Configure Firefox via MCP
-await convo_setup({
-  browser: "firefox",
-  transport: "extension-bridge",
-  saveOnly: true,
-});
-```
+ConvoLink stores platform routes in `.convo/config.json` (`version: 2`) keyed cleanly per workspace so ChatGPT can run in Chrome Work while Claude and DeepSeek run in Firefox/Zen without session mix-ups.
 
 ---
 
-## 5. Anti-Throttling & Background Multi-Tab Performance
+## 5. Extension & Tab Reliability Guarantees
 
-Browsers throttle background tabs aggressively (suspending `requestAnimationFrame` to 0 Hz, throttling timers to 1,000ms batches, and halting virtualized DOM element mounting in SPAs like DeepSeek). ConvoLink v1.3.7 defeats this at three levels:
-
-1. **Chromium (CDP):** `RawCdpAdapter` uses a synthetic focus emulation pool (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState: active`, `Emulation.setPageVisibilityState`) allowing 60 FPS multi-tab streaming without physical OS focus theft.
-2. **Gecko / Zen (WebDriver BiDi):** Because W3C WebDriver BiDi only permits one active browsing context per window, `ComparisonCoordinator` automatically runs a **Round-Robin Focus Cycler** during parallel comparisons (`convo compare`), rotating spotlight every 1.5s so each tab can flush virtualized DOM buffers.
-3. **Periodic Settle Watchdog:** In `pollUntilSettled`, an automatic re-activation watchdog triggers if output stalls for $> 3$ seconds, preventing timeout hangs during tab switching.
-4. **Engine Launch Prefs:** `browser-launcher` injects anti-throttling flags (`--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`) into Chromium and `user_pref("layout.testing.top-level-always-active", true)` into Firefox/Zen profiles.
+- **Zero Focus Theft:** `RawCdpAdapter` enables synthetic focus (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState: active`); Extension Bridge executes directly inside content scripts with Shadow DOM traversal (`shadow-dom.ts`). `bringToFront()` is used only for human CAPTCHA/login gates.
+- **Pre-Open Tab Recovery:** If an AI tab was already open before installing/reloading Companion v2, `router.ts` auto-injects `content-engine.js` on demand instead of failing with `Receiving end does not exist`.
+- **Real-Time Push Streaming:** `SUBMIT_AND_STREAM` pushes `STREAM_STATUS`, `STREAM_DELTA`, and `GENERATION_DONE` events immediately over the bridge WebSocket into `BridgeDaemon` / CLI `--stream` / MCP progress notifications.
+- **No Browser Kill:** `shutdown()` disconnects WebSocket clients without ever calling `browser.close()`.

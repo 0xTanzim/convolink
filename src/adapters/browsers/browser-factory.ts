@@ -1,4 +1,3 @@
-import { AgentBrowserAdapter } from "./agent-browser.adapter.js";
 import { ExtensionBridgeAdapter } from "./extension-bridge.adapter.js";
 import { FirefoxBidiAdapter } from "./firefox-bidi.adapter.js";
 import { RawCdpAdapter } from "./raw-cdp.adapter.js";
@@ -15,8 +14,6 @@ export interface AdapterEndpoint {
 /** One construction point for transports, shared by the container and setup. */
 export function createBrowserAdapter(target: AdapterEndpoint): BrowserPort {
   switch (target.transport) {
-    case "agent-browser":
-      return new AgentBrowserAdapter(target.port);
     case "firefox-bidi":
       return new FirefoxBidiAdapter(target.port);
     case "extension-bridge":

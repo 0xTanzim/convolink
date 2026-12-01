@@ -6,8 +6,15 @@ import type { AskResult } from "../core/services/orchestrator.types.js";
 import type { ComparisonReport } from "../core/services/comparison.types.js";
 import { printJson, printError, successEnvelope, failureEnvelope } from "./cli.output.js";
 import { ConvoError, fromIpcFailure } from "../core/errors/convo-error.js";
-import { parseThreadList, parseThreadUrl, type ThreadTarget } from "../core/services/setup/thread-target.js";
+import { isContinuableThread, parseThreadList, parseThreadUrl, type ThreadTarget } from "../core/services/setup/thread-target.js";
 import type { PlatformId } from "../core/ports/platform.port.js";
+import { buildPlatformChoiceElicitation } from "../core/services/elicitation-contract.js";
+import { promptInteractiveOptions } from "./ui/interactive-prompt.js";
+import { SessionPointerAdapter } from "../adapters/storage/session-pointer.adapter.js";
+import { ContextCompilerService } from "../core/services/context-compiler.service.js";
+import { DiscussionSessionService } from "../core/services/discussion-session.service.js";
+import { WorkspaceFileSinkAdapter } from "../adapters/storage/workspace-sink.adapter.js";
+import { loadAttachedFilesContext } from "./file-context.js";
 
 type Orchestrator = ReturnType<typeof createContainer>["orchestrator"];
 export interface OutputFlags {
@@ -32,14 +39,15 @@ export async function handleAsk(
   }
 
   const thread = parsed.threadRaw ? requireThread(parsed.threadRaw) : undefined;
+  const attachedBlocks = parsed.files?.length ? loadAttachedFilesContext(parsed.files) : [];
+  const fullPrompt = attachedBlocks.length > 0 ? `${prompt}\n\n${attachedBlocks.join("\n\n")}` : prompt;
 
   if (await shouldUseDaemon(parsed.launch)) {
     const daemonClient = new DaemonClient();
     try {
       const res = await daemonClient.sendRequest<AskResult>("ask", {
-        prompt, platform: parsed.platform, targetId: parsed.targetId,
+        prompt: fullPrompt, platform: parsed.platform, targetId: parsed.targetId,
         timeoutMs: parsed.timeoutMs, toggles: parsed.toggles,
-        writeFiles: parsed.writeFiles, outDir: parsed.outDir,
         autoContinue: parsed.autoContinue, newChat: parsed.newChat, openTab: parsed.openTab,
         threadUrl: parsed.threadRaw,
       }, Math.max((parsed.timeoutMs ?? 180_000) + 60_000, 300_000));
@@ -52,13 +60,11 @@ export async function handleAsk(
 
   try {
     const result = await orchestrator.ask({
-      prompt,
+      prompt: fullPrompt,
       platform: parsed.platform,
       targetId: parsed.targetId,
       timeoutMs: parsed.timeoutMs,
       toggles: Object.keys(parsed.toggles).length > 0 ? parsed.toggles : undefined,
-      writeFiles: parsed.writeFiles,
-      outDir: parsed.outDir,
       autoContinue: parsed.autoContinue,
       newChat: parsed.newChat,
       openTab: parsed.openTab,
@@ -78,7 +84,8 @@ function emitAsk(result: AskResult, flags: OutputFlags): number {
       tabId: result.tab.targetId,
       text: result.turn.markdownContent,
       elapsedMs: result.elapsedMs,
-      writtenFiles: result.writtenFiles ?? [],
+      snippets: result.snippets ?? [],
+      mermaidBlocks: result.mermaidBlocks ?? [],
       riskLabels: result.riskLabels,
       redactedSecretsCount: result.redactedSecretsCount,
     }));
@@ -93,10 +100,6 @@ function emitAsk(result: AskResult, flags: OutputFlags): number {
   }
   console.log(result.turn.markdownContent);
   if (result.canvasDocument) console.log(`\n🎨 [Canvas Document] ${result.canvasDocument.title}`);
-  if (result.writtenFiles?.length) {
-    console.log(`\n📁 Saved ${result.writtenFiles.length} artifact file(s):`);
-    for (const file of result.writtenFiles) console.log(`  • ${file}`);
-  }
   return 0;
 }
 
@@ -109,6 +112,27 @@ export async function handleCompare(
   const prompt = parsed.prompt || (await readStdin());
   if (!prompt.trim()) return fail(flags, "compare", new ConvoError("internal", "Prompt is required for comparison.", "Pass the prompt as an argument."));
 
+  let platforms = parsed.platforms;
+  if (!platforms || platforms.length === 0) {
+    const spec = buildPlatformChoiceElicitation({ multiSelect: true });
+    if (!flags.json && process.stdin.isTTY && process.stdout.isTTY) {
+      const picked = await promptInteractiveOptions(spec.message, spec.options ?? [], { multiSelect: true, minItems: 2 });
+      if (!picked || picked.length < 2) return 0;
+      platforms = picked as PlatformId[];
+    } else {
+      return fail(
+        flags,
+        "compare",
+        new ConvoError(
+          "selection-unavailable",
+          "No platforms specified for comparison.",
+          "Prompt the user with `elicitation` options and pass `--platforms <csv>`.",
+          { elicitation: spec },
+        ),
+      );
+    }
+  }
+
   if (parsed.launch) {
     await new BrowserLauncherService().ensureBrowserRunning({ profilePath: parsed.profile, browser: parsed.browser });
   }
@@ -116,24 +140,47 @@ export async function handleCompare(
   try {
     let report: ComparisonReport;
     const threads = parsed.threadsRaw ? requireThreadMap(parsed.threadsRaw) : undefined;
+    const attachedBlocks = parsed.files?.length ? loadAttachedFilesContext(parsed.files) : [];
+    const fullPrompt = attachedBlocks.length > 0 ? `${prompt}\n\n${attachedBlocks.join("\n\n")}` : prompt;
 
     if (await shouldUseDaemon(parsed.launch)) {
       const res = await new DaemonClient().sendRequest<ComparisonReport>("compare", {
-        prompt, platforms: parsed.platforms, mode: parsed.mode,
-        timeoutMs: parsed.timeoutMs, outDir: parsed.outDir,
+        prompt: fullPrompt, platforms, mode: parsed.mode,
+        timeoutMs: parsed.timeoutMs,
         arbitrate: parsed.arbitrate, arbiter: parsed.arbiter,
+        toggles: parsed.toggles,
         threadsRaw: parsed.threadsRaw,
         continueThreads: parsed.continueThreads,
       }, Math.max((parsed.timeoutMs ?? 180_000) * 3, 600_000));
-      if (!res.ok) throw fromIpcFailure(res.code, res.error);
+      if (!res.ok) throw fromIpcFailure(res.code, res.error, (res as { elicitation?: import("../core/ports/elicitation.port.js").ElicitationPromptSpec }).elicitation);
       report = res.result!;
     } else {
       report = await orchestrator.compare({
-        prompt, platforms: parsed.platforms, mode: parsed.mode, timeoutMs: parsed.timeoutMs,
-        outDir: parsed.outDir, arbitrate: parsed.arbitrate, arbiter: parsed.arbiter,
+        prompt: fullPrompt, platforms, mode: parsed.mode, timeoutMs: parsed.timeoutMs,
+        arbitrate: parsed.arbitrate, arbiter: parsed.arbiter,
+        toggles: parsed.toggles,
         ...(threads ? { threads } : {}),
         continueThreads: parsed.continueThreads,
       });
+    }
+    const svc = new DiscussionSessionService(new SessionPointerAdapter(), new ContextCompilerService(), new WorkspaceFileSinkAdapter());
+    for (const r of report.results) {
+      if (r.status === "success" && r.turn && isContinuableThread(r.platform, r.tab.threadId)) {
+        await svc.recordExchange({
+          sessionName: r.platform,
+          workDir: process.cwd(),
+          platform: r.platform,
+          threadId: r.tab.threadId ?? r.tab.targetId,
+          threadUrl: r.tab.url,
+          targetId: r.tab.targetId,
+          title: r.tab.title,
+          prompt,
+          answer: r.turn.markdownContent,
+          codeBlocks: r.turn.codeBlocks,
+          turnHash: r.turn.contentHash,
+          preserveActiveSession: true,
+        }).catch(() => {});
+      }
     }
     return emitCompare(report, flags);
   } catch (error) {
@@ -142,19 +189,45 @@ export async function handleCompare(
 }
 
 function emitCompare(report: ComparisonReport, flags: OutputFlags): number {
+  const continuableUrls = report.results
+    .filter((r) => r.status === "success" && isContinuableThread(r.platform, r.tab.threadId))
+    .map((r) => r.tab.url);
+  const nextActions = [
+    ...report.results
+      .filter((r) => r.status === "success" && isContinuableThread(r.platform, r.tab.threadId))
+      .map((r) => ({
+        command: `convo discuss --session ${r.platform} "<follow-up>" --diff`,
+        description: `Continue ${r.platform} thread without re-sending architecture`,
+      })),
+    ...(continuableUrls.length > 0
+      ? [{ command: `convo compare "<follow-up>" --threads ${continuableUrls.join(",")}`, description: "Continue all compared threads together" }]
+      : []),
+  ];
   if (flags.json) {
     printJson(successEnvelope("compare", {
       comparisonId: report.comparisonId,
       scheduleMode: report.scheduleMode,
       totalDurationMs: report.totalDurationMs,
       fastestPlatform: report.fastestPlatform ?? null,
+      arbitration: report.arbitration
+        ? {
+            arbiterPlatform: report.arbitration.arbiterPlatform,
+            status: report.arbitration.status,
+            elapsedMs: report.arbitration.elapsedMs,
+            text: report.arbitration.turn?.markdownContent ?? null,
+            error: report.arbitration.error ?? null,
+          }
+        : null,
       results: report.results.map((result) => ({
         platform: result.platform,
         status: result.status,
         elapsedMs: result.elapsedMs,
+        threadId: result.tab.threadId ?? null,
+        threadUrl: isContinuableThread(result.platform, result.tab.threadId) ? result.tab.url : null,
         text: result.turn?.markdownContent ?? null,
         error: result.error ?? null,
       })),
+      next_actions: nextActions,
     }));
   } else {
     console.log(report.markdownReport);

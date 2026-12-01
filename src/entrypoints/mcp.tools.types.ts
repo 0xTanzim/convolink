@@ -8,7 +8,6 @@ export interface McpToolExecutionResult {
   readonly isError?: boolean;
   /** Mirrors the declared outputSchema so clients need not parse prose. */
   readonly structured?: Record<string, unknown>;
-  readonly writtenFiles?: readonly string[];
   readonly riskLabels?: readonly string[];
   readonly redactedSecretsCount?: number;
 }
@@ -30,14 +29,14 @@ export interface ExecuteToolOptions {
 }
 
 export const NEXT_TOOL_HINTS: Partial<Record<ConvoErrorCode, { tool: string; args: Record<string, unknown> }>> = {
-  "configuration-required": { tool: "convo_onboard", args: {} },
-  "configuration-invalid": { tool: "convo_onboard", args: {} },
-  "browser-unreachable": { tool: "convo_doctor", args: { fix: false } },
-  "transport-disconnected": { tool: "convo_doctor", args: { fix: false } },
-  "transport-mismatch": { tool: "convo_doctor", args: { fix: false } },
-  "not-ready": { tool: "convo_doctor", args: { fix: false } },
-  "session-busy": { tool: "convo_ask", args: {} },
-  "thread-not-found": { tool: "convo_search", args: {} },
-  "login-required": { tool: "convo_doctor", args: { fix: false } },
-  "challenge-detected": { tool: "convo_doctor", args: { fix: false } },
+  "configuration-required": { tool: "convo_context", args: { action: "status" } },
+  "configuration-invalid": { tool: "convo_context", args: { action: "status" } },
+  "browser-unreachable": { tool: "convo_context", args: { action: "status" } },
+  "transport-disconnected": { tool: "convo_context", args: { action: "status" } },
+  "transport-mismatch": { tool: "convo_context", args: { action: "status" } },
+  "not-ready": { tool: "convo_context", args: { action: "tabs" } },
+  "session-busy": { tool: "convo_ask", args: { openTab: true } },
+  "thread-not-found": { tool: "convo_context", args: { action: "tabs" } },
+  "login-required": { tool: "convo_context", args: { action: "tabs" } },
+  "challenge-detected": { tool: "convo_context", args: { action: "tabs" } },
 };

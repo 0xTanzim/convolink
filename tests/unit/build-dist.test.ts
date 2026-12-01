@@ -158,17 +158,10 @@ describe("Milestone 6: Standalone Dist Bundling & npm Packaging", () => {
       expect(parsed.id).toBe(1);
       expect(parsed.result).toBeDefined();
       expect(parsed.result.tools).toBeInstanceOf(Array);
-      expect(parsed.result.tools.length).toBe(11);
+      expect(parsed.result.tools.length).toBe(3);
 
       const toolNames = parsed.result.tools.map((t: { name: string }) => t.name);
-      expect(toolNames).toContain("convo_ask");
-      expect(toolNames).toContain("convo_compare");
-      expect(toolNames).toContain("convo_doctor");
-      expect(toolNames).toContain("convo_list_tabs");
-      expect(toolNames).toContain("convo_tab");
-      expect(toolNames).toContain("convo_search");
-      expect(toolNames).toContain("convo_thread");
-      expect(toolNames).toContain("convo_profile");
+      expect(toolNames).toEqual(["convo_ask", "convo_compare", "convo_context"]);
     });
   });
 });

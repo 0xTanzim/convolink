@@ -20,18 +20,21 @@ export const DEEPSEEK_RESOLVE_SELECTORS_EXPR = `(() => {
 export function getDeepSeekReadThreadExpr(lastN: number): string {
   return `(() => {
     /* readThread */
-    const mdList = Array.from(document.querySelectorAll('.ds-markdown'));
+    const mdList = Array.from(document.querySelectorAll('.ds-markdown.ds-assistant-message-main-content, .ds-markdown'))
+      .filter((el, _, arr) => !el.closest('.ds-think-content, .ds-thought, [class*="thinking"]') && !arr.some((o) => o !== el && o.contains(el)));
     const slice = mdList.slice(-${lastN});
     
     return {
       layoutVariant: "deepseek-standard-v1",
       turns: slice.map((el, i) => {
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('.ds-think-content, .ds-thought, [class*="thinking"], .md-code-block-banner-wrap, .code-block-header').forEach((n) => n.remove());
         const codeBlocks = Array.from(el.querySelectorAll('pre')).map(p => {
           const b = p.closest('.md-code-block')?.querySelector('.md-code-block-banner-wrap') || p.querySelector('.code-block-header');
           const lang = (b ? (b.innerText || '').trim().split(/\\s+/)[0] : 'text').toLowerCase();
           return { language: lang || 'text', code: (p.querySelector('code') || p).textContent || '' };
         });
-        const text = el.innerText || '';
+        const text = (clone.innerText || '').trim();
         return {
           turnIndex: i,
           role: "assistant",
@@ -47,7 +50,8 @@ export function getDeepSeekReadThreadExpr(lastN: number): string {
 export function getDeepSeekFingerprintExpr(promptLength: number): string {
   return `(() => {
     /* submitPrompt */
-    const mdList = Array.from(document.querySelectorAll('.ds-markdown'));
+    const mdList = Array.from(document.querySelectorAll('.ds-markdown.ds-assistant-message-main-content, .ds-markdown'))
+      .filter((el, _, arr) => !el.closest('.ds-think-content, .ds-thought, [class*="thinking"]') && !arr.some((o) => o !== el && o.contains(el)));
     const last = mdList.length > 0 ? mdList[mdList.length - 1] : null;
     const lastTurnHash = last ? (last.innerText || '').trim() : '';
     return { turnCount: mdList.length, lastTurnHash, submittedPromptHash: String(${promptLength}) };
@@ -77,7 +81,8 @@ export function getDeepSeekAwaitCompletionExpr(beforeTurnCount: number): string 
       )
     );
 
-    const mdList = Array.from(document.querySelectorAll('.ds-markdown'));
+    const mdList = Array.from(document.querySelectorAll('.ds-markdown.ds-assistant-message-main-content, .ds-markdown'))
+      .filter((el, _, arr) => !el.closest('.ds-think-content, .ds-thought, [class*="thinking"]') && !arr.some((o) => o !== el && o.contains(el)));
     const last = mdList.length > 0 ? mdList[mdList.length - 1] : null;
     const codeBlocks = last ? Array.from(last.querySelectorAll('pre')).map(p => {
       const b = p.closest('.md-code-block')?.querySelector('.md-code-block-banner-wrap') || p.querySelector('.code-block-header');
@@ -85,7 +90,12 @@ export function getDeepSeekAwaitCompletionExpr(beforeTurnCount: number): string 
       return { language: lang || 'text', code: (p.querySelector('code') || p).textContent || '' };
     }) : [];
 
-    const text = last ? (last.innerText || '').trim() : '';
+    let text = '';
+    if (last) {
+      const clone = last.cloneNode(true);
+      clone.querySelectorAll('.ds-think-content, .ds-thought, [class*="thinking"], .md-code-block-banner-wrap, .code-block-header').forEach((n) => n.remove());
+      text = (clone.innerText || '').trim();
+    }
     return {
       mdCount: mdList.length,
       hasNewTurn: mdList.length > ${beforeTurnCount},

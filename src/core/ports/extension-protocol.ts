@@ -1,6 +1,18 @@
-export const EXTENSION_PROTOCOL_VERSION = 2 as const;
+import type { PlatformId } from "./platform.port.js";
 
-export type BrowserFamily = "chrome" | "brave" | "edge" | "firefox";
+export const EXTENSION_PROTOCOL_VERSION = 3 as const;
+
+export type BrowserFamily =
+  | "chrome"
+  | "brave"
+  | "edge"
+  | "chromium"
+  | "firefox"
+  | "firefox-dev"
+  | "firefox-beta"
+  | "zen";
+
+export type PlatformAuthStatus = "authenticated" | "logged_out" | "challenge" | "unknown";
 
 export type ExtensionErrorCode =
   | "protocol-mismatch"
@@ -12,6 +24,8 @@ export type ExtensionErrorCode =
   | "not-owned"
   | "not-ready"
   | "submission-failed"
+  | "login-required"
+  | "challenge-detected"
   | "internal";
 
 export interface ExtensionError {
@@ -23,6 +37,8 @@ export interface ExtensionError {
 export type ExtensionCommand =
   | "PING"
   | "LIST_TABS"
+  | "PROBE_AUTH"
+  | "SUBMIT_AND_STREAM"
   | "GET_URL"
   | "GET_TEXT"
   | "GET_LAST_TEXT"
@@ -32,6 +48,7 @@ export type ExtensionCommand =
   | "PROBE_READY"
   | "APPLY_TOGGLES"
   | "TRIGGER_CONTINUATION"
+  | "CONTINUE_TURN"
   | "PROBE_QUIET"
   | "PROBE_COMPOSER_TEXT"
   | "READ_THREAD"
@@ -39,6 +56,7 @@ export type ExtensionCommand =
   | "PROBE_CONTINUATION"
   | "PROBE_DOWNLOADS"
   | "INSPECT_CANVAS"
+  | "ATTACH_FILES"
   | "FOCUS"
   | "RELOAD"
   | "START_NEW_CHAT"
@@ -63,15 +81,19 @@ export type ExtensionCommand =
   | "CLOSE_TAB"
   | "DUPLICATE_TAB"
   | "SCREENSHOT"
-  | "NAVIGATE";
+  | "NAVIGATE"
+  | "PIN_MENTOR_TAB";
 
 export interface ClientHandshake {
-  readonly protocolVersion: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly protocolVersion: 2 | 3;
   readonly clientId: string;
   readonly installationProfileId: string;
+  readonly deviceId?: string;
   readonly connectionId: string;
   readonly browserFamily: BrowserFamily;
   readonly profileLabel: string;
+  readonly accountHints?: Readonly<Partial<Record<PlatformId, string>>>;
+  readonly authState?: Readonly<Partial<Record<PlatformId, PlatformAuthStatus>>>;
   readonly extensionVersion: string;
   readonly buildId?: string;
   readonly token?: string;
@@ -80,7 +102,7 @@ export interface ClientHandshake {
 export interface HandshakeAck {
   readonly success: boolean;
   readonly serverGeneration: number;
-  readonly protocolVersion: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly protocolVersion: 2 | 3;
   readonly error?: string;
 }
 
@@ -106,21 +128,21 @@ export interface DiscoveredExtensionTab {
 }
 
 export interface ExtensionRequest {
-  readonly v: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly v: 2 | 3;
   readonly id: number;
   readonly type: ExtensionCommand;
   readonly [key: string]: unknown;
 }
 
 export interface ExtensionSuccess<T = unknown> {
-  readonly v: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly v: 2 | 3;
   readonly id: number;
   readonly ok: true;
   readonly result: T;
 }
 
 export interface ExtensionFailure {
-  readonly v: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly v: 2 | 3;
   readonly id: number;
   readonly ok: false;
   readonly error: ExtensionError;
@@ -128,8 +150,27 @@ export interface ExtensionFailure {
 
 export type ExtensionResponse<T = unknown> = ExtensionSuccess<T> | ExtensionFailure;
 
+export interface StreamEventFrame {
+  readonly v: 3;
+  readonly event: "STREAM_STATUS" | "STREAM_DELTA" | "GENERATION_DONE" | "GENERATION_ERROR" | "TAB_REMOVED" | "AUTH_UPDATED";
+  readonly requestId?: number;
+  readonly seq?: number;
+  readonly targetId?: string;
+  readonly phase?: "hydrating" | "toggles" | "attaching" | "submitting" | "thinking" | "streaming" | "settling";
+  readonly deltaText?: string;
+  readonly fullText?: string;
+  readonly reasoningSummary?: string;
+  readonly codeBlocks?: ReadonlyArray<{ language: string; code: string }>;
+  readonly threadUrl?: string;
+  readonly turnCount?: number;
+  readonly turnHash?: string;
+  readonly truncated?: boolean;
+  readonly authState?: Readonly<Partial<Record<PlatformId, PlatformAuthStatus>>>;
+  readonly error?: ExtensionError;
+}
+
 export interface TabRemovedEvent {
-  readonly v: typeof EXTENSION_PROTOCOL_VERSION;
+  readonly v: 2 | 3;
   readonly event: "TAB_REMOVED";
   readonly targetId: string;
 }

@@ -1,6 +1,37 @@
 import type { BrowserPort, SessionHandle } from "./browser.port.js";
 
 export type PlatformId = "deepseek" | "chatgpt" | "gemini" | "claude";
+export type ModelTier = "auto" | "fast" | "thinking" | "pro";
+export type ReasoningMode = "ask" | "research" | "critique" | "architect" | "debug" | "review";
+
+export interface PlatformStaticCapabilities {
+  readonly deepThink: boolean;
+  readonly webSearch: boolean;
+  readonly deepResearch: boolean;
+  readonly canvas: boolean;
+  readonly modelTiers: readonly ModelTier[];
+  readonly conflicts?: readonly string[];
+}
+
+export interface LiveTabCapabilities extends PlatformStaticCapabilities {
+  readonly detectedPlanLabel?: string;
+  readonly activeModelLabel?: string;
+  readonly activeToggles: {
+    readonly think?: boolean;
+    readonly search?: boolean;
+    readonly deepResearch?: boolean;
+    readonly canvas?: boolean;
+  };
+  readonly quotaLimited?: boolean;
+}
+
+export interface CitationLink {
+  readonly index?: number;
+  readonly title?: string;
+  readonly url: string;
+  readonly domain: string;
+  readonly verifiedOrigin?: string;
+}
 
 export interface CodeBlock {
   readonly language: string;
@@ -12,6 +43,7 @@ export interface ConversationTurn {
   readonly role: "user" | "assistant";
   readonly markdownContent: string;
   readonly codeBlocks: CodeBlock[];
+  readonly citations?: readonly CitationLink[];
   readonly contentHash: string;
 }
 
@@ -28,6 +60,19 @@ export interface SelectorResolution {
 export interface ToggleOptions {
   readonly search?: boolean;
   readonly think?: boolean;
+  readonly deepResearch?: boolean;
+  readonly canvas?: boolean;
+  readonly tier?: ModelTier;
+  readonly confirmResearchPlan?: boolean;
+}
+
+export interface ToggleApplyResult {
+  readonly ok: boolean;
+  readonly applied: readonly string[];
+  readonly alreadyActive: readonly string[];
+  readonly unsupported: readonly string[];
+  readonly conflicts: readonly string[];
+  readonly warnings: readonly string[];
 }
 
 export interface TurnFingerprint {
@@ -62,6 +107,7 @@ export interface DownloadLinkDescriptor {
 export interface PlatformPort {
   readonly id: PlatformId;
 
+  capabilities?(): PlatformStaticCapabilities;
   matchesUrl(url: string): boolean;
   extractThreadId(url: string): string;
 

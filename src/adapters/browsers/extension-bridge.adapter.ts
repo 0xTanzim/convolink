@@ -17,13 +17,18 @@ export { type ExtensionBridgeOptions } from "./extension-bridge.server.js";
 
 export class ExtensionBridgeAdapter implements BrowserPort {
   public readonly id = "extension-bridge" as const;
-  public readonly capabilities: BrowserCapabilities = {
-    protocol: "cdp",
-    browserFamily: "chromium",
-    supportsBackgroundLifecycle: true,
-    supportsFileDownloads: false,
-    supportsTabManagement: true,
-  };
+  public get capabilities(): BrowserCapabilities {
+    const primary = this.server.registry.getPrimary();
+    const fam = primary?.browserFamily;
+    const browserFamily = fam === "zen" || fam === "firefox" || fam === "firefox-dev" || fam === "firefox-beta" ? "firefox" : "chromium";
+    return {
+      protocol: "webextension",
+      browserFamily,
+      supportsBackgroundLifecycle: true,
+      supportsFileDownloads: true,
+      supportsTabManagement: true,
+    };
+  }
 
   private readonly port: number;
   private readonly server: ExtensionBridgeServer;
@@ -50,6 +55,10 @@ export class ExtensionBridgeAdapter implements BrowserPort {
 
   public async stop(): Promise<void> {
     await this.server.stop();
+  }
+
+  public broadcastRestarting(retryInMs = 500): void {
+    this.server.broadcastRestarting(retryInMs);
   }
 
   public async health(): Promise<TransportHealth> {
@@ -118,7 +127,11 @@ export class ExtensionBridgeAdapter implements BrowserPort {
   public async detach(_handle: SessionHandle): Promise<void> {}
 
   public async keepAliveInBackground(handle: SessionHandle): Promise<void> {
-    await this.sendAction("ACTIVATE_TAB", handle.targetId, {}).catch(() => undefined);
+    try {
+      await this.sendAction("WAKE_BACKGROUND_TAB", handle.targetId, {});
+    } catch {
+      await this.sendAction("ACTIVATE_TAB", handle.targetId, {}).catch(() => undefined);
+    }
   }
 
   public async bringToFront(handle: SessionHandle): Promise<void> {
@@ -173,25 +186,40 @@ export class ExtensionBridgeAdapter implements BrowserPort {
     return Promise.resolve();
   }
 
-  public async createTab(url: string): Promise<TabDescriptor> {
+  public async createTab(url: string, options?: { readonly clientId?: string }): Promise<TabDescriptor> {
+    await this.start();
     const clients = this.server.registry.getAll();
-    const client = clients.length === 1 ? clients[0]! : this.server.registry.getPrimary();
-    if (!client) throw new BrowserConnectionError(`ws://127.0.0.1:${this.port}`, "Extension is not connected");
+    const client = options?.clientId
+      ? clients.find((c) => c.clientId === options.clientId || c.installationProfileId === options.clientId)
+      : clients.length === 1
+      ? clients[0]!
+      : this.server.registry.getPrimary();
+    if (!client) {
+      const detail = options?.clientId
+        ? `Bound extension client '${options.clientId}' is not connected`
+        : "Extension is not connected";
+      throw new BrowserConnectionError(`ws://127.0.0.1:${this.port}`, detail);
+    }
     const result = await this.server.sendRequestToClient<{ tabId?: number; title?: string; url?: string }>(
       client.ws,
       "CREATE_TAB",
       { url },
     );
     const nativeId = Number(result?.tabId);
-    await this.listTabs().catch(() => []);
-    if (Number.isFinite(nativeId)) {
-      await this.sendAction("ACTIVATE_TAB", String(nativeId), {}).catch(() => undefined);
-    }
     const multi = clients.length > 1;
+    const targetId = multi ? formatCompoundTargetId(client.clientId, nativeId) : String(nativeId);
+    const createdUrl = result?.url || url;
+    await this.listTabs().catch(() => []);
+    if (Number.isFinite(nativeId) && !client.tabs.some((t) => t.targetId === targetId)) {
+      client.tabs.push({ targetId, title: result?.title || "", url: createdUrl });
+    }
+    if (Number.isFinite(nativeId)) {
+      await this.sendAction("ACTIVATE_TAB", targetId, {}).catch(() => undefined);
+    }
     return {
-      targetId: multi ? formatCompoundTargetId(client.clientId, nativeId) : String(nativeId),
+      targetId,
       title: result?.title || "",
-      url: result?.url || url,
+      url: createdUrl,
     };
   }
 
@@ -209,6 +237,121 @@ export class ExtensionBridgeAdapter implements BrowserPort {
     targetId?: string,
   ): Promise<T> {
     return this.sendRequest<T>(type, payload, targetId);
+  }
+
+  public async submitAndStream(
+    handle: SessionHandle,
+    options: {
+      readonly platform: string;
+      readonly prompt: string;
+      readonly timeoutMs: number;
+      readonly submitAckTimeoutMs?: number;
+      readonly prevTurnCount: number;
+      readonly prevLastHash: string;
+      readonly files?: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly base64: string }>;
+      readonly onDelta?: (deltaText: string) => void;
+      readonly onPhase?: (phase: string) => void;
+    },
+  ): Promise<{
+    readonly answerMarkdown: string;
+    readonly codeBlocks: Array<{ language: string; code: string }>;
+    readonly threadUrl: string;
+    readonly turnCount: number;
+    readonly turnHash: string;
+    readonly truncated: boolean;
+  }> {
+    await this.start();
+    const route = this.server.registry.findClientForTarget(handle.targetId);
+    const client = route?.client ?? (this.server.registry.getAll().length === 1 ? this.server.registry.getPrimary() : null);
+    if (!client) throw new TabNotFoundError(undefined, handle.targetId);
+    if (client.protocolVersion < 3) {
+      throw new ConvoError(
+        "extension-unsupported",
+        "Connected extension uses protocol v2; push stream requires v3.",
+        "Falling back to driver polling.",
+      );
+    }
+
+    const rawTabId = route?.rawTabId ?? handle.targetId;
+    return new Promise((resolve, reject) => {
+      let unlisten: (() => void) | undefined;
+      let acked = false;
+      const ackMs = Math.min(options.submitAckTimeoutMs ?? 25_000, options.timeoutMs + 5_000);
+      const ackTimer = setTimeout(() => {
+        if (acked) return;
+        clearTimeout(timer);
+        unlisten?.();
+        reject(new ConvoError("transport-timeout", "Extension stream did not acknowledge submission in time.", "Check if the browser tab is frozen or crashed and retry.", { retryable: true }));
+      }, ackMs);
+      const timer = setTimeout(() => {
+        clearTimeout(ackTimer);
+        unlisten?.();
+        reject(new ConvoError("transport-timeout", "Extension stream did not settle in time.", "Retry the prompt.", { retryable: true }));
+      }, options.timeoutMs + 10_000);
+
+      void this.server.sendRequestWithId(
+        client.ws,
+        "SUBMIT_AND_STREAM",
+        {
+          targetId: rawTabId,
+          platform: options.platform,
+          prompt: options.prompt,
+          timeoutMs: options.timeoutMs,
+          prevTurnCount: options.prevTurnCount,
+          prevLastHash: options.prevLastHash,
+          ...(options.files ? { files: options.files } : {}),
+        },
+        (requestId) => {
+          unlisten = this.server.onStreamEvent(
+            requestId,
+            (frame) => {
+              acked = true;
+              clearTimeout(ackTimer);
+              if (frame.event === "STREAM_STATUS" && typeof frame.phase === "string") {
+                options.onPhase?.(frame.phase);
+              } else if (frame.event === "STREAM_DELTA" && typeof frame.deltaText === "string") {
+                options.onDelta?.(frame.deltaText);
+              } else if (frame.event === "GENERATION_DONE") {
+                clearTimeout(timer);
+                unlisten?.();
+                resolve({
+                  answerMarkdown: String(frame.fullText ?? ""),
+                  codeBlocks: Array.isArray(frame.codeBlocks) ? (frame.codeBlocks as Array<{ language: string; code: string }>) : [],
+                  threadUrl: String(frame.threadUrl ?? ""),
+                  turnCount: Number(frame.turnCount ?? options.prevTurnCount + 1),
+                  turnHash: String(frame.turnHash ?? ""),
+                  truncated: Boolean(frame.truncated),
+                });
+              } else if (frame.event === "GENERATION_ERROR") {
+                clearTimeout(timer);
+                unlisten?.();
+                const err = (frame.error ?? {}) as { code?: string; message?: string; retryable?: boolean };
+                const allowed = new Set<import("../../core/errors/convo-error.js").ConvoErrorCode>([
+                  "login-required",
+                  "challenge-detected",
+                  "session-busy",
+                  "transport-disconnected",
+                  "transport-timeout",
+                  "not-ready",
+                ]);
+                const code = err.code && allowed.has(err.code as never) ? (err.code as import("../../core/errors/convo-error.js").ConvoErrorCode) : "internal";
+                reject(
+                  new ConvoError(code, err.message ?? "Extension stream failed.", "Check browser tab and retry.", {
+                    retryable: Boolean(err.retryable),
+                  }),
+                );
+              }
+            },
+            client.ws,
+          );
+        },
+      ).catch((err) => {
+        clearTimeout(ackTimer);
+        clearTimeout(timer);
+        unlisten?.();
+        reject(err);
+      });
+    });
   }
 
   private sendAction(type: string, targetId: string, extra: Record<string, unknown>): Promise<void> {

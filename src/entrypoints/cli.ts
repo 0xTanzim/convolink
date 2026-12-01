@@ -1,10 +1,10 @@
 import { createContainer } from "../container.js";
-import { printHelp, parseAskArgs, parseCompareArgs, readStdin } from "./cli.args.js";
+import { printHelp, getCliSchema } from "./cli.help.js";
+import { parseAskArgs, parseCompareArgs, readStdin } from "./cli.args.js";
 import { runMcpServer } from "./mcp.js";
 import { handleFirefoxConnect } from "./cli.firefox.js";
-import { handleSetup } from "./cli.setup.command.js";
 import { ensureConfigured } from "./cli.setup.js";
-import { loadResolution } from "./config-context.js";
+import { loadResolution, loadPlatformBindings } from "./config-context.js";
 import { handleVersionCommand } from "./cli.version.js";
 import { hasJsonFlag, printError } from "./cli.output.js";
 import type { BrowserId, TransportId } from "../core/ports/config.port.js";
@@ -18,27 +18,30 @@ import {
   handleExport,
   handleSearch,
   handleClean,
-  handleProfile,
 } from "./cli.ops.js";
 import { handleExt } from "./cli.ext.js";
 import { handleDaemon } from "./cli.daemon.js";
 import { handleAsk, handleCompare } from "./cli.query.js";
-import { handleOnboard } from "./cli.onboard.js";
 import { handleSkill } from "./cli.skill.js";
+import { handleInit, handleUse, handleDiscuss, handleContext } from "./cli.v2.js";
 
-const BROWSER_COMMANDS = new Set(["list", "ask", "compare", "tab"]);
+const BROWSER_COMMANDS = new Set(["list", "ask", "compare", "tab", "discuss"]);
 
 export async function runCli(args: string[]): Promise<number> {
   const command = args[0] || "doctor";
   const json = hasJsonFlag(args);
 
+  if (args.includes("--schema")) {
+    console.log(JSON.stringify(getCliSchema(), null, 2));
+    return 0;
+  }
+
   const versionExit = handleVersionCommand(command);
   if (versionExit !== null) return versionExit;
 
-  if (command === "setup") return await handleSetup(args.slice(1));
-  if (command === "onboard") return await handleOnboard(args.slice(1));
   if (command === "skill") return await handleSkill(args.slice(1));
-  if (command === "mcp" || command === "profile" || command === "clean" || command === "ext" || command === "daemon") {
+  if (command === "context") return await handleContext(args.slice(1));
+  if (command === "mcp" || command === "clean" || command === "ext" || command === "daemon") {
     return await dispatch(command, undefined, args);
   }
 
@@ -71,9 +74,16 @@ export async function runCli(args: string[]): Promise<number> {
     const profilePath = flagValue(args, "--profile");
     const transport = flagValue(args, "--transport");
 
-    const lenient = command === "doctor";
-    const resolution = lenient
-      ? await loadResolution().then((result) => (result.ok ? result.value : undefined))
+    const lenient = command === "doctor" || command === "init" || command === "use" || command === "discuss" || command === "list" || command === "ask" || command === "compare";
+    let resolution = lenient
+      ? await loadResolution(
+          {
+            ...(browserId ? { browserId: browserId as BrowserId } : {}),
+            ...(profilePath ? { profilePath } : {}),
+            ...(transport ? { transport: transport as TransportId } : {}),
+          },
+          undefined,
+        ).then((result) => (result.ok ? result.value : undefined))
       : BROWSER_COMMANDS.has(command)
       ? await ensureConfigured({
           ...(browserId ? { browserId: browserId as BrowserId } : {}),
@@ -82,10 +92,18 @@ export async function runCli(args: string[]): Promise<number> {
         })
       : undefined;
 
-    if (resolution && (command === "ask" || command === "compare" || command === "list" || command === "tab")) {
+    if (!resolution && lenient && !transport && !browserId) {
+      resolution = await probeLiveTransportFallback();
+    }
+
+    if (resolution && (command === "ask" || command === "compare" || command === "discuss" || command === "list" || command === "tab")) {
       await assertDaemonMatches(resolution);
     }
-    const container = createContainer({ ...(resolution ? { resolution } : {}) });
+    const platformBindings = await loadPlatformBindings().catch(() => undefined);
+    const container = createContainer({
+      ...(resolution ? { resolution } : {}),
+      ...(platformBindings ? { platformBindings } : {}),
+    });
     const release = guardSignals(() => container.shutdown());
     try {
       return await dispatch(command, container, args, { json });
@@ -102,20 +120,8 @@ export async function runCli(args: string[]): Promise<number> {
  * A daemon started for Chrome cannot serve a project that switched to Firefox.
  * Saying so beats a silent hang or a transport error from the wrong endpoint.
  */
-async function assertDaemonMatches(resolution: { transport: string }): Promise<void> {
-  const { DaemonClient } = await import("../adapters/daemon/daemon-client.js");
-  const { readDaemonStatus } = await import("./daemon-status.js");
-  if (!(await new DaemonClient().isAlive())) return;
-
-  const status = readDaemonStatus();
-  if (status && status.transport !== resolution.transport) {
-    const { ConvoError } = await import("../core/errors/convo-error.js");
-    throw new ConvoError(
-      "transport-mismatch",
-      `The running daemon uses ${status.transport}, but this project is configured for ${resolution.transport}.`,
-      "Run `convo daemon stop` and start it again, or stop using the daemon for this project.",
-    );
-  }
+async function assertDaemonMatches(_resolution: { transport: string }): Promise<void> {
+  // Multi-transport daemon resolves per-cwd config dynamically; no restart required.
 }
 
 /**
@@ -156,8 +162,6 @@ async function dispatch(
         return await handleFirefoxConnect(args.slice(1));
       case "clean":
         return await handleClean();
-      case "profile":
-        return await handleProfile(args.slice(1));
       case "ext":
         return await handleExt(args.slice(1));
       case "daemon":
@@ -170,6 +174,14 @@ async function dispatch(
   switch (command) {
     case "doctor":
       return await handleDoctor(container.orchestrator, args.slice(1), flags);
+    case "init":
+      return await handleInit(container, args.slice(1));
+    case "use":
+      return await handleUse(container, args.slice(1));
+    case "discuss":
+      return await handleDiscuss(container, args.slice(1));
+    case "context":
+      return await handleContext(args.slice(1));
     case "list":
       return await handleList(container.orchestrator, flags);
     case "ask":
@@ -196,8 +208,6 @@ async function dispatch(
       return await handleFirefoxConnect(args.slice(1));
     case "clean":
       return await handleClean();
-    case "profile":
-      return await handleProfile(args.slice(1));
     case "ext":
       return await handleExt(args.slice(1));
     case "daemon":
@@ -207,6 +217,51 @@ async function dispatch(
   }
 }
 
+async function probeLiveTransportFallback(): Promise<import("../core/services/setup/precedence.js").ResolvedSetup | undefined> {
+  const probe = async (url: string): Promise<Response | null> =>
+    fetch(url, { signal: AbortSignal.timeout(150) }).catch(() => null);
+
+  const extRes = await probe("http://127.0.0.1:9224/status");
+  if (extRes?.ok) {
+    const body = (await extRes.json().catch(() => ({}))) as { clients?: Array<{ browserFamily?: string; clientId?: string }> };
+    if (Array.isArray(body.clients) && body.clients.length === 1) {
+      const fam = (body.clients[0]?.browserFamily ?? "chrome") as BrowserId;
+      return {
+        browserId: fam,
+        ...(body.clients[0]?.clientId ? { clientId: body.clients[0].clientId } : {}),
+        transport: "extension-bridge",
+        port: 9224,
+        host: "127.0.0.1",
+        endpoint: "http://127.0.0.1:9224",
+        sources: { browserId: "derived", profileId: "derived", profilePath: "derived", transport: "derived", port: "derived" },
+      };
+    }
+  }
+  const bidiRes = await probe("http://127.0.0.1:9223/session");
+  if (bidiRes) {
+    return {
+      browserId: "firefox",
+      transport: "firefox-bidi",
+      port: 9223,
+      host: "127.0.0.1",
+      endpoint: "http://127.0.0.1:9223",
+      sources: { browserId: "derived", profileId: "derived", profilePath: "derived", transport: "derived", port: "derived" },
+    };
+  }
+  const cdpRes = await probe("http://127.0.0.1:9222/json/version");
+  if (cdpRes?.ok) {
+    return {
+      browserId: "chrome",
+      transport: "raw-cdp",
+      port: 9222,
+      host: "127.0.0.1",
+      endpoint: "http://127.0.0.1:9222",
+      sources: { browserId: "derived", profileId: "derived", profilePath: "derived", transport: "derived", port: "derived" },
+    };
+  }
+  return undefined;
+}
+
 async function dispatchWithHelp(command: string): Promise<number> {
   if (command === "help" || command === "--help" || command === "-h") {
     printHelp();
@@ -214,7 +269,7 @@ async function dispatchWithHelp(command: string): Promise<number> {
   }
   console.error(`Unknown command: ${command}`);
   printHelp();
-  return 1;
+  return 2;
 }
 
 if (import.meta.main) {

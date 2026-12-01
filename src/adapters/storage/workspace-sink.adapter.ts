@@ -1,35 +1,35 @@
 import fs from "node:fs";
 import path from "node:path";
 import type {
-  CodeArtifact,
   PersistOptions,
   PersistResult,
-  SkippedFileRecord,
+  SavedDocRecord,
+  SkippedDocRecord,
+  WorkspaceDocRecord,
   WorkspaceSinkPort,
-  WrittenFileRecord,
 } from "../../core/ports/storage.port.js";
 
 export class WorkspaceFileSinkAdapter implements WorkspaceSinkPort {
   public async persist(
-    artifacts: readonly CodeArtifact[],
+    docs: readonly WorkspaceDocRecord[],
     options: PersistOptions,
   ): Promise<PersistResult> {
-    const writtenFiles: WrittenFileRecord[] = [];
-    const skippedFiles: SkippedFileRecord[] = [];
+    const writtenFiles: SavedDocRecord[] = [];
+    const skippedFiles: SkippedDocRecord[] = [];
 
     const targetBaseDir = path.resolve(options.outDir);
     const targetBasePrefix = targetBaseDir.endsWith(path.sep)
       ? targetBaseDir
       : `${targetBaseDir}${path.sep}`;
 
-    for (const artifact of artifacts) {
-      const fullPath = path.resolve(targetBaseDir, artifact.relativePath);
+    for (const doc of docs) {
+      const fullPath = path.resolve(targetBaseDir, doc.relativePath);
 
       // Path traversal containment check (F01 / MAT-02)
       if (!fullPath.startsWith(targetBasePrefix)) {
         skippedFiles.push({
           path: fullPath,
-          relativePath: artifact.relativePath,
+          relativePath: doc.relativePath,
           reason: "Security violation: Path traversal detected outside target base directory",
         });
         continue;
@@ -38,7 +38,7 @@ export class WorkspaceFileSinkAdapter implements WorkspaceSinkPort {
       if (fs.existsSync(fullPath) && !options.overwrite) {
         skippedFiles.push({
           path: fullPath,
-          relativePath: artifact.relativePath,
+          relativePath: doc.relativePath,
           reason: "File already exists and overwrite is disabled",
         });
         continue;
@@ -49,12 +49,12 @@ export class WorkspaceFileSinkAdapter implements WorkspaceSinkPort {
         fs.mkdirSync(parentDir, { recursive: true });
       }
 
-      const buffer = Buffer.from(artifact.content, "utf8");
+      const buffer = Buffer.from(doc.content, "utf8");
       fs.writeFileSync(fullPath, buffer);
 
       writtenFiles.push({
         path: fullPath,
-        relativePath: artifact.relativePath,
+        relativePath: doc.relativePath,
         bytes: buffer.byteLength,
       });
     }

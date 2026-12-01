@@ -52,7 +52,7 @@ export async function handleSetup(
     const profiles: DiscoveredProfile[] = await discover().catch(() => []);
     if (profiles.length === 0) {
       return {
-        text: "Error: 'browser' is required. Call convo_setup with { browser: 'firefox', profile: '<path>' }.",
+        text: "Error: 'browser' is required. Run `convo init` (or `convo extension status`) to configure the browser.",
         isError: true,
       };
     }
@@ -76,7 +76,7 @@ export async function handleSetup(
       requiresUserSelection: true,
       question: "Which browser profile should ConvoLink drive for this project?",
       options: choices,
-      nextTool: "convo_profile",
+      nextAction: "convo use <index>",
     };
     return {
       text: [
@@ -85,7 +85,7 @@ export async function handleSetup(
         "Options:",
         ...choices.map((choice, index) => `  ${index + 1}) ${choice}`),
         "",
-        "Ask the user, then persist the answer with: convo_profile({ action: 'select', target: '<index|email|path>' })",
+        "Ask the user, then persist the answer in CLI with: `convo use <index>`",
       ].join("\n"),
       isError: true,
       structured,

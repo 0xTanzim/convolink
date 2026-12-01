@@ -35,12 +35,13 @@ export class ComparisonCoordinator {
   public bindOrchestrator(orchestrator: SessionOrchestrator): void {
     this.orchestrator = orchestrator;
     const sequencer = new SubmitSequencer();
-    this.engine = new ComparisonEngineService((tab, prompt, timeoutMs) =>
+    this.engine = new ComparisonEngineService((tab, prompt, timeoutMs, toggles) =>
       sequencer.run((onSubmitted) =>
         orchestrator.ask({
           prompt,
           targetId: tab.targetId,
           timeoutMs,
+          ...(toggles ? { toggles } : {}),
           onSubmitted,
         }),
       ),
@@ -85,15 +86,22 @@ export class ComparisonCoordinator {
 
       const comparisonId = `cmp-${Date.now()}`;
       const start = Date.now();
-      // Gecko allows one BiDi session. Long in-page waits from several tabs
-      // queue on that socket and deadlock, so one platform at a time is the
-      // reliable default; parallel remains opt-in.
-      const mode = options.mode ?? "sequential";
+      const mode = options.mode ?? "parallel";
       let focusCycler: ((targetId: string) => Promise<void>) | undefined;
       const browser = this.orchestrator.getBrowser();
-      if (mode === "parallel" && browser && (browser.id === "firefox-bidi" || browser.capabilities?.browserFamily === "firefox")) {
+      if (
+        mode === "parallel" &&
+        targetTabs.length > 1 &&
+        browser &&
+        (browser.id === "firefox-bidi" || browser.id === "extension-bridge" || browser.capabilities?.browserFamily === "firefox")
+      ) {
         focusCycler = async (targetId: string) => {
-          await browser.bringToFront({ sessionId: `bidi-${targetId}`, targetId, adapterId: browser.id }).catch(() => {});
+          const h = { sessionId: `cycle-${targetId}`, targetId, adapterId: browser.id };
+          if (browser.id === "extension-bridge") {
+            await browser.keepAliveInBackground(h).catch(() => {});
+          } else {
+            await browser.bringToFront(h).catch(() => {});
+          }
         };
       }
 
@@ -104,8 +112,10 @@ export class ComparisonCoordinator {
         timeoutMs: options.timeoutMs,
         staggerMs: mode === "parallel" ? 250 : 0,
         focusCycler,
+        focusCycleIntervalMs: browser?.id === "extension-bridge" ? 2200 : 1500,
         arbitrate: options.arbitrate,
         arbiter: options.arbiter,
+        toggles: options.toggles,
       });
 
       const results = execution.results;
@@ -128,14 +138,6 @@ Pass these back with \`--threads\` (or the MCP \`threads\` argument) to continue
 
 ${this.threadLines(results)}
 `;
-
-      if (options.outDir && this.fileSink) {
-        await this.fileSink.persist(
-          [{ relativePath: "REPORT.md", language: "markdown", content: markdownReport, isExplicitPath: true }],
-          { outDir: options.outDir, overwrite: true },
-        );
-        await this.reporter.saveNamespacedArtifacts(results, `${options.outDir}/artifacts`, this.fileSink);
-      }
 
       return {
         comparisonId,

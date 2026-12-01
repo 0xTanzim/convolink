@@ -6,6 +6,7 @@ import type {
   DownloadLinkDescriptor,
   PlatformId,
   PlatformPort,
+  PlatformStaticCapabilities,
   SelectorResolution,
   ToggleOptions,
   TurnFingerprint,
@@ -17,6 +18,16 @@ import { GEMINI_RESOLVE_SELECTORS_EXPR, getGeminiReadThreadExpr, getGeminiFinger
 
 export class GeminiDriver implements PlatformPort {
   public readonly id: PlatformId = "gemini";
+
+  public capabilities(): PlatformStaticCapabilities {
+    return {
+      deepThink: true,
+      webSearch: true,
+      deepResearch: true,
+      canvas: true,
+      modelTiers: ["fast", "pro"],
+    };
+  }
 
   public getBaseUrl(): string { return "https://gemini.google.com/app"; }
   public matchesUrl(url: string): boolean { return url.includes("gemini.google.com"); }
@@ -49,8 +60,53 @@ export class GeminiDriver implements PlatformPort {
     await browser.evaluate(handle, expr);
   }
 
-  public async applyToggles(handle: SessionHandle, browser: BrowserPort, _toggles: ToggleOptions): Promise<void> {
-    await browser.evaluate(handle, `(() => {})()`);
+  public async applyToggles(handle: SessionHandle, browser: BrowserPort, toggles: ToggleOptions): Promise<void> {
+    if (
+      toggles.think === undefined &&
+      toggles.deepResearch === undefined &&
+      toggles.canvas === undefined &&
+      toggles.tier === undefined
+    ) {
+      return;
+    }
+    const wantedTier = toggles.tier === "pro" || toggles.think ? "Pro" : toggles.tier === "fast" ? "Flash" : "";
+    const wantedTools: string[] = [];
+    if (toggles.deepResearch) wantedTools.push("Deep Research");
+    if (toggles.canvas) wantedTools.push("Canvas");
+
+    const contract = JSON.stringify({
+      platform: "gemini",
+      tier: wantedTier,
+      tools: wantedTools,
+      think: toggles.think,
+      search: toggles.search,
+      deepResearch: toggles.deepResearch,
+      canvas: toggles.canvas,
+    });
+    const expr = `(() => {
+      /* convolink:mode_toggles ${contract} */
+      if (${JSON.stringify(wantedTier)}) {
+        const picker = document.querySelector('button[data-test-id="bard-mode-menu-button"], button[aria-label*="model" i], .mode-switcher-button');
+        if (picker && !(picker.innerText || '').includes(${JSON.stringify(wantedTier)})) {
+          picker.click();
+          const opt = Array.from(document.querySelectorAll('[role="menuitem"], [role="option"], button'))
+            .find(el => (el.innerText || '').includes(${JSON.stringify(wantedTier)}));
+          if (opt) opt.click();
+        }
+      }
+      for (const label of ${JSON.stringify(wantedTools)}) {
+        const directBtn = Array.from(document.querySelectorAll('button')).find(b => (b.innerText || '').includes(label));
+        if (directBtn) {
+          if (directBtn.getAttribute('aria-pressed') !== 'true') directBtn.click();
+          continue;
+        }
+        const toolsBtn = document.querySelector('button[aria-label*="Tools" i], button.toolbox-drawer-button');
+        if (toolsBtn) toolsBtn.click();
+        const item = Array.from(document.querySelectorAll('[role="menuitem"], button')).find(el => (el.innerText || '').includes(label));
+        if (item) item.click();
+      }
+    })()`;
+    await browser.evaluate(handle, expr);
   }
 
   public async submitPrompt(

@@ -72,26 +72,60 @@ export class TabManagerService {
     driver: PlatformPort,
     handle: SessionHandle,
   ): Promise<DiscoveredTab> {
-    const href = await withDeadline(this.browser.evaluate<unknown>(handle, "location.href"), 5000);
-    if (typeof href !== "string" || !href.startsWith("http")) return tab;
+    const initialHref = await withDeadline(this.browser.evaluate<unknown>(handle, "location.href"), 5000);
+    if (typeof initialHref !== "string" || !initialHref.startsWith("http")) return tab;
 
-    const threadId = driver.extractThreadId(href);
+    let href: string = initialHref;
+    let threadId = driver.extractThreadId(href);
+    if ((!threadId || threadId === "default") && process.env.NODE_ENV !== "test") {
+      const settleDeadline = Date.now() + 1200;
+      while (Date.now() < settleDeadline) {
+        await new Promise((r) => setTimeout(r, 200));
+        const nextHref = await withDeadline(this.browser.evaluate<unknown>(handle, "location.href"), 1500);
+        if (typeof nextHref === "string" && nextHref.startsWith("http")) {
+          const nextId = driver.extractThreadId(nextHref);
+          if (nextId && nextId !== "default") {
+            href = nextHref;
+            threadId = nextId;
+            break;
+          }
+        }
+      }
+    }
     this.tabRegistry.recordManagedTab({
       targetId: tab.targetId, platform: tab.platformId ?? "other", url: href, threadId, createdAt: new Date().toISOString(),
     });
     return { ...tab, url: href, threadId };
   }
 
-  public async createTab(platformOrUrl: PlatformId | string): Promise<DiscoveredTab> {
+  public async createTab(platformOrUrl: PlatformId | string, options?: { readonly clientId?: string }): Promise<DiscoveredTab> {
     if (!this.browser.createTab) {
       throw new Error(`Transport ${this.browser.id} does not support createTab`);
     }
 
-    const isUrl = platformOrUrl.startsWith("http://") || platformOrUrl.startsWith("https://");
-    const driver = this.drivers.find((d) => d.id === platformOrUrl || d.matchesUrl(platformOrUrl));
-    const url = isUrl ? platformOrUrl : (driver ? driver.getBaseUrl() : platformOrUrl);
-    const tabDesc = await this.browser.createTab(url);
-    if (driver) await this.waitUntilUsable(tabDesc.targetId, driver);
+    const trimmed = platformOrUrl.trim();
+    if (!trimmed || trimmed === "about:blank" || trimmed === "about:newtab") {
+      throw new ConvoError("invalid-argument", "Refusing to create a blank or empty browser tab.", "Provide a valid platform or https:// URL.");
+    }
+    const isUrl = trimmed.startsWith("http://") || trimmed.startsWith("https://");
+    const driver = this.drivers.find((d) => d.id === trimmed || d.matchesUrl(trimmed));
+    const url = isUrl ? trimmed : (driver ? driver.getBaseUrl() : trimmed);
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+      throw new ConvoError("invalid-argument", `Invalid target URL for createTab: '${trimmed}'.`, "Provide a supported platform id or https:// URL.");
+    }
+
+    const tabDesc = await this.browser.createTab(url, options);
+    if (driver) {
+      try {
+        await this.waitUntilUsable(tabDesc.targetId, driver);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code !== "login-required" && code !== "challenge-detected") {
+          await this.browser.closeTab?.(tabDesc.targetId).catch(() => {});
+        }
+        throw err;
+      }
+    }
 
     const platform = driver?.id ?? null;
     const threadId = driver ? driver.extractThreadId(tabDesc.url) : null;
@@ -125,6 +159,9 @@ export class TabManagerService {
       try {
         if (driver.startNewChat) {
           await driver.startNewChat(sessionHandle, this.browser);
+          // Give SPA/full-page navigation triggered by click/location.href time to
+          // start unloading before waitUntilUsable probes the composer.
+          await new Promise((r) => setTimeout(r, process.env.NODE_ENV === "test" ? 0 : 450));
         } else {
           await this.browser.navigate?.(sessionHandle, driver.getBaseUrl());
         }
@@ -136,17 +173,45 @@ export class TabManagerService {
   }
 
   public async resolveOrAutoOpenTab(
-    options: { targetId?: string; platform?: PlatformId; prompt?: string; openTab?: boolean; thread?: ThreadTarget },
+    options: { targetId?: string; platform?: PlatformId; prompt?: string; openTab?: boolean; thread?: ThreadTarget; adoptIdleHome?: boolean },
     tabs: DiscoveredTab[],
   ): Promise<DiscoveredTab> {
-    if (options.targetId) return TabResolver.resolveTargetTab(options, tabs);
-    if (options.openTab) return this.createTab(options.platform ?? "chatgpt");
-    if (options.thread) return this.resolveThread(options.thread, tabs);
+    if (options.targetId && !options.thread) return TabResolver.resolveTargetTab(options, tabs);
+    if (options.openTab) {
+      if (!options.platform) {
+        throw new ConvoError("invalid-argument", "Platform is required with --open-tab.", "Pass -p <chatgpt|claude|deepseek|gemini>.");
+      }
+      return this.createTab(options.platform);
+    }
+    if (options.thread) {
+      if (options.targetId) {
+        const byId = tabs.find((t) => t.targetId === options.targetId);
+        if (byId && (byId.threadId === options.thread.threadId || byId.url === options.thread.url)) {
+          return byId;
+        }
+      }
+      return this.resolveThread(options.thread, tabs);
+    }
 
     const hasDriver = options.platform ? this.drivers.some((d) => d.id === options.platform) : false;
     if (options.platform && hasDriver && this.browser.createTab) {
       const managed = latestManagedTab(tabs, options.platform, (t) => this.tabRegistry.isManagedTabRef(t));
       if (managed) return managed;
+      if (options.adoptIdleHome) {
+        const idleHome = tabs.find(
+          (t) => t.platformId === options.platform && t.threadId === null && !this.lockService.isLocked?.(t.targetId),
+        );
+        if (idleHome) {
+          this.tabRegistry.recordManagedTab({
+            targetId: idleHome.targetId,
+            platform: idleHome.platformId ?? options.platform,
+            url: idleHome.url,
+            threadId: null,
+            createdAt: new Date().toISOString(),
+          });
+          return idleHome;
+        }
+      }
       return this.createTab(options.platform);
     }
 
@@ -156,6 +221,19 @@ export class TabManagerService {
   private async resolveThread(target: ThreadTarget, tabs: readonly DiscoveredTab[]): Promise<DiscoveredTab> {
     const existing = findThreadTab(tabs, target);
     if (existing) return existing;
+
+    const managed = latestManagedTab(tabs, target.platform, (t) => this.tabRegistry.isManagedTabRef(t));
+    if (managed && this.browser.navigate) {
+      const handle = await this.browser.attach(managed.targetId);
+      try {
+        await this.browser.navigate(handle, target.url);
+      } finally {
+        await this.browser.detach(handle);
+      }
+      const driver = this.drivers.find((d) => d.id === target.platform);
+      if (driver) await this.waitUntilUsable(managed.targetId, driver);
+      return { ...managed, url: target.url, threadId: target.threadId };
+    }
 
     const created = await this.createTab(target.url);
     if (created.threadId !== null && created.threadId !== target.threadId) {

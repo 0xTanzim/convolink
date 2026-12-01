@@ -1,80 +1,39 @@
 ---
-title: Agentic IDE Integration (Cursor, Claude, Windsurf)
-description: 30-second setup for your favorite agentic IDEs and CLI coding agents.
+title: Agentic IDE Integration (Cursor, Claude, Codex)
+description: 30-second setup for CLI-first coding agents and MCP IDE clients.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Connect ConvoLink directly to your autonomous coding agents in under 30 seconds using standard `bunx` or `npx` execution.
-
 <Tabs>
-  <TabItem label="Claude Code">
+  <TabItem label="CLI-First Agents (Recommended)">
+    Install the skill and compaction hooks once in your repository:
 
-  1. Run the one-line Claude Code CLI command:
+    ```bash
+    convo skill install --harness all --with-hooks
+    ```
 
-     ```bash
-     claude mcp add convolink -- bunx -y convolink@latest mcp
-     ```
-  2. Claude Code immediately discovers the 8 cognitive browser tools: `convo_ask`, `convo_compare`, `convo_doctor`, `convo_list_tabs`, `convo_tab`, `convo_search`, `convo_thread`, and `convo_profile`.
-
+    Agents then run `convo discuss`, `convo context --compact`, and `convo compare` directly over the terminal with zero MCP schema bloat.
   </TabItem>
 
-  <TabItem label="Cursor IDE">
-
-  1. Open your Cursor project settings or global configuration (`.cursor/mcp.json` or `~/.cursor/mcp.json`).
-  2. Add the ConvoLink server configuration:
-
-     ```json
-     {
-       "mcpServers": {
-         "convolink": {
-           "command": "bunx",
-           "args": ["-y", "convolink@latest", "mcp"]
-         }
-       }
-     }
-     ```
-  3. Restart Cursor or reload the MCP server list from Settings > Features > MCP.
-
+  <TabItem label="Claude Code (MCP)">
+    ```bash
+    claude mcp add convolink -- convo mcp
+    ```
+    Exposes the Lean 3-Tool MCP surface (`convo_ask`, `convo_compare`, `convo_context`) and `convo://context/compact` resources.
   </TabItem>
 
-  <TabItem label="Claude Desktop">
-
-  1. Open your Claude Desktop configuration file:
-     - **Linux:** `~/.config/Claude/claude_desktop_config.json`
-     - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-     - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-  2. Add the ConvoLink entry:
-
-     ```json
-     {
-       "mcpServers": {
-         "convolink": {
-           "command": "bunx",
-           "args": ["-y", "convolink@latest", "mcp"]
-         }
-       }
-     }
-     ```
-  3. Restart Claude Desktop. You will see the hammer icon with ConvoLink tools active.
-
-  </TabItem>
-
-  <TabItem label="Windsurf / Antigravity">
-
-  1. Open your workspace MCP configuration file (`~/.codeium/windsurf/mcp_config.json` or Antigravity settings).
-  2. Register the ConvoLink command:
-
-     ```json
-     {
-       "mcpServers": {
-         "convolink": {
-           "command": "bunx",
-           "args": ["-y", "convolink@latest", "mcp"]
-         }
-       }
-     }
-     ```
-
+  <TabItem label="Cursor IDE (MCP)">
+    Add to `.cursor/mcp.json` or `~/.cursor/mcp.json`:
+    ```json
+    {
+      "mcpServers": {
+        "convolink": {
+          "command": "convo",
+          "args": ["mcp"]
+        }
+      }
+    }
+    ```
   </TabItem>
 </Tabs>

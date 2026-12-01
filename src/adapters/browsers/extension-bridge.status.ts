@@ -8,6 +8,7 @@ export interface ExtensionClientStatus {
   readonly buildId?: string;
   readonly tabCount: number;
   readonly lastHeartbeat: number;
+  readonly authState?: Readonly<Partial<Record<string, "authenticated" | "logged_out" | "challenge" | "unknown">>>;
 }
 
 export interface ExtensionBridgeStatus {

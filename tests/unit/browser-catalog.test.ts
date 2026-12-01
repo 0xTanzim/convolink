@@ -28,14 +28,14 @@ describe("browser catalog", () => {
 
   it("lists exactly the supported browsers", () => {
     expect(listBrowsers().map((b) => b.id).sort()).toEqual(
-      ["brave", "chrome", "chromium", "edge", "firefox", "zen"],
+      ["brave", "chrome", "chromium", "edge", "firefox", "firefox-beta", "firefox-dev", "zen"],
     );
   });
 
   it("reports only installed browsers", async () => {
     const installed = await discoverBrowsers({
       locator: (id) => (id === "firefox" ? "/usr/lib/firefox/firefox" : `/usr/bin/${id}`),
-      exists: (candidate) => candidate.includes("/firefox"),
+      exists: (candidate) => candidate.endsWith("/firefox"),
     });
     expect(installed.map((b) => b.descriptor.id)).toEqual(["firefox"]);
   });

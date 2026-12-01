@@ -13,8 +13,8 @@ describe("Claude 2026 transcript selectors", () => {
     expect(claude.assistant).toContain("[data-testid='assistant-message']");
   });
 
-  it("keeps the DeepSeek and ChatGPT tables unchanged", () => {
-    expect(PLATFORM_SELECTORS.chatgpt.turns).toBe("[data-conversation-role]");
+  it("keeps the DeepSeek and ChatGPT tables anchored on stable selectors", () => {
+    expect(PLATFORM_SELECTORS.chatgpt.turns).toContain("[data-conversation-role]");
     expect(PLATFORM_SELECTORS.deepseek.assistant).toBe(".ds-markdown, [class*='assistant']");
   });
 });

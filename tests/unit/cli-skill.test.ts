@@ -26,7 +26,7 @@ describe("convo skill install", () => {
       expect(fs.existsSync(file)).toBe(true);
       const text = fs.readFileSync(file, "utf-8");
       expect(text).toContain("name: convolink");
-      expect(text).toContain("convo onboard");
+      expect(text).toContain("convo discuss");
 
       // Verify references are copied alongside SKILL.md
       const refDir = path.join(path.dirname(file), "references");
@@ -68,6 +68,21 @@ describe("convo skill install", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "convo-skill-"));
     try {
       expect(await run(["list", "--dir", dir])).toBe(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("installs across all harnesses with --harness all --with-hooks", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "convo-skill-all-"));
+    try {
+      expect(await run(["install", "--harness", "all", "--dir", dir, "--with-hooks"])).toBe(0);
+      for (const target of Object.values(SKILL_TARGETS)) {
+        expect(fs.existsSync(path.join(dir, target))).toBe(true);
+      }
+      expect(fs.existsSync(path.join(dir, ".opencode/plugins/convolink.ts"))).toBe(true);
+      expect(fs.existsSync(path.join(dir, ".claude/hooks/convolink.json"))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, "AGENTS.md"), "utf-8")).toContain("convolink:mentor-protocol:v2");
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

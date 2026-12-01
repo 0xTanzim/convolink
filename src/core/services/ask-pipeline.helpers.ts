@@ -3,7 +3,7 @@ import type { PlatformPort, ConversationTurn } from "../ports/platform.port.js";
 import type { ThreadStore, WorkspaceSinkPort } from "../ports/storage.port.js";
 import type { PolicyGatePort } from "../ports/policy.port.js";
 import type { LockHandle, LockService } from "./lock.service.js";
-import type { ArtifactService } from "./artifact.service.js";
+import type { ResponseParserService } from "./response-parser.service.js";
 import type { AskOptions, AskResult, DiscoveredTab } from "./orchestrator.types.js";
 
 export function withHostDeadline<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -108,25 +108,20 @@ export async function recordDuplicateInStore(
 }
 
 export async function buildDuplicateResult(
-  deps: { artifactService?: ArtifactService; fileSink?: WorkspaceSinkPort; policyGate: PolicyGatePort },
+  deps: { responseParser?: ResponseParserService; policyGate: PolicyGatePort },
   tab: DiscoveredTab,
   duplicate: ConversationTurn,
   sanitized: { cleanText: string; redactedCount: number },
-  options: AskOptions,
+  _options: AskOptions,
 ): Promise<AskResult> {
-  const duplicateArtifacts = deps.artifactService
-    ? deps.artifactService.extractArtifacts(duplicate.markdownContent, duplicate.codeBlocks)
-    : [];
-  let duplicateFiles: string[] = [];
-  if (options.writeFiles && deps.fileSink && duplicateArtifacts.length > 0) {
-    const res = await deps.fileSink.persist(duplicateArtifacts, { outDir: options.outDir ?? "./artifacts", overwrite: true });
-    duplicateFiles = res.writtenFiles.map((file) => file.path);
-  }
+  const parsedExtras = deps.responseParser
+    ? deps.responseParser.parse(duplicate.markdownContent, duplicate.codeBlocks)
+    : { snippets: [], mermaidBlocks: [] };
   return {
     tab, turn: duplicate, elapsedMs: 0,
     riskLabels: deps.policyGate.classifyInboundResponse(duplicate.markdownContent),
     redactedSecretsCount: sanitized.redactedCount,
-    artifacts: duplicateArtifacts.length > 0 ? duplicateArtifacts : undefined,
-    writtenFiles: duplicateFiles.length > 0 ? duplicateFiles : undefined,
+    ...(parsedExtras.snippets.length > 0 ? { snippets: parsedExtras.snippets } : {}),
+    ...(parsedExtras.mermaidBlocks.length > 0 ? { mermaidBlocks: parsedExtras.mermaidBlocks } : {}),
   };
 }

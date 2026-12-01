@@ -1,72 +1,149 @@
 const api = ((globalThis as unknown as { browser?: typeof chrome }).browser ?? chrome) as typeof chrome;
 
+const PLATFORM_META: ReadonlyArray<{ id: string; label: string; url: string }> = [
+  { id: "chatgpt", label: "ChatGPT", url: "https://chatgpt.com/" },
+  { id: "claude", label: "Claude", url: "https://claude.ai/" },
+  { id: "deepseek", label: "DeepSeek", url: "https://chat.deepseek.com/" },
+  { id: "gemini", label: "Gemini", url: "https://gemini.google.com/" },
+];
+
+function renderPlatforms(grid: HTMLElement, authState: Record<string, string>) {
+  grid.innerHTML = "";
+  for (const p of PLATFORM_META) {
+    const st = authState[p.id] || "no_tab";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "plat";
+    btn.title = `Open or focus ${p.label}`;
+
+    const label = document.createElement("span");
+    label.textContent = p.label;
+
+    const tag = document.createElement("span");
+    tag.className = `tag ${st === "authenticated" ? "ok" : st === "challenge" ? "warn" : st === "logged_out" ? "err" : "muted"}`;
+    tag.textContent = st === "authenticated" ? "Ready" : st === "challenge" ? "Challenge" : st === "logged_out" ? "Sign In" : "No Tab";
+
+    btn.append(label, tag);
+    btn.addEventListener("click", async () => {
+      await api.runtime.sendMessage({ type: "POPUP_OPEN_PLATFORM", platform: p.id, url: p.url }).catch(() => undefined);
+    });
+    grid.appendChild(btn);
+  }
+}
+
+async function refreshUI() {
+  const data = await api.storage.local.get([
+    "installationProfileId",
+    "profileLabel",
+    "bridgeToken",
+    "browserFamily",
+    "connectionStatus",
+    "lastError",
+    "authState",
+  ]);
+
+  const statusDot = document.getElementById("statusDot")!;
+  const statusText = document.getElementById("statusText")!;
+  const clientIdLabel = document.getElementById("clientIdLabel")!;
+  const browserBadge = document.getElementById("browserBadge")!;
+  const errorBanner = document.getElementById("errorBanner")!;
+  const platformGrid = document.getElementById("platformGrid")!;
+
+  const state = String(data.connectionStatus || "disconnected");
+  statusDot.className = `dot ${state}`;
+  statusText.textContent =
+    state === "connected"
+      ? "Bridge Connected"
+      : state === "paused"
+        ? "Bridge Paused"
+      : state === "unauthorized"
+        ? "Token Rejected"
+        : "Daemon Offline (auto-reconnecting)";
+
+  const clientId = String(data.installationProfileId || "unassigned");
+  clientIdLabel.textContent = clientId.length > 14 ? `${clientId.slice(0, 12)}…` : clientId;
+  clientIdLabel.title = clientId;
+  browserBadge.textContent = String(data.browserFamily || "browser");
+
+  const errMsg = data.lastError ? String(data.lastError) : "";
+  if (errMsg) {
+    errorBanner.textContent = errMsg;
+    errorBanner.classList.add("visible");
+  } else {
+    errorBanner.classList.remove("visible");
+  }
+
+  renderPlatforms(platformGrid, (data.authState as Record<string, string>) || {});
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   const profileInput = document.getElementById("profileInput") as HTMLInputElement;
   const tokenInput = document.getElementById("tokenInput") as HTMLInputElement;
   const saveBtn = document.getElementById("saveBtn") as HTMLButtonElement;
-  const browserBadge = document.getElementById("browserBadge") as HTMLElement;
-  const statusDot = document.getElementById("statusDot") as HTMLElement;
-  const statusText = document.getElementById("statusText") as HTMLElement;
+  const reconnectBtn = document.getElementById("reconnectBtn") as HTMLButtonElement;
+  const scanBtn = document.getElementById("scanBtn") as HTMLButtonElement;
+  const toggleTokenBtn = document.getElementById("toggleTokenBtn") as HTMLButtonElement;
+  const panelBtn = document.getElementById("panelBtn") as HTMLButtonElement;
 
-  const data = await api.storage.local.get(["profileLabel", "bridgeToken", "connectionStatus", "lastError"]);
-  if (data.profileLabel) {
-    profileInput.value = data.profileLabel as string;
-  }
-  if (data.bridgeToken) {
-    tokenInput.value = data.bridgeToken as string;
-  }
-
-  async function refreshStatus() {
-    const latest = await api.storage.local.get(["connectionStatus", "lastError"]);
-    const state = (latest.connectionStatus as string) || "disconnected";
-    statusDot.className = `dot ${state}`;
-    if (state === "connected") {
-      statusText.textContent = "Bridge Connected";
-    } else if (state === "unauthorized") {
-      statusText.textContent = `Invalid token (${String(latest.lastError || "run convo ext pair")})`;
-    } else {
-      statusText.textContent = "Bridge Offline (start ConvoLink first)";
-    }
-    return state;
-  }
-
-  await refreshStatus();
+  const initial = await api.storage.local.get(["profileLabel", "bridgeToken"]);
+  if (initial.profileLabel) profileInput.value = String(initial.profileLabel);
+  if (initial.bridgeToken) tokenInput.value = String(initial.bridgeToken);
 
   try {
-    const response = await fetch(api.runtime.getURL("build-meta.json"));
-    if (response.ok) {
-      const meta = (await response.json()) as { version?: string; buildId?: string; builtAt?: string };
+    const res = await fetch(api.runtime.getURL("build-meta.json"));
+    if (res.ok) {
+      const meta = (await res.json()) as { version?: string; buildId?: string };
       const buildInfo = document.getElementById("buildInfo");
-      if (buildInfo) {
-        const built = meta.builtAt ? new Date(meta.builtAt).toLocaleString() : "";
-        buildInfo.textContent = `v${meta.version ?? "?"} · build ${meta.buildId ?? "dev"}${built ? ` · ${built}` : ""}`;
-      }
+      if (buildInfo) buildInfo.textContent = `v${meta.version ?? "2.0.0"} · ${meta.buildId ?? "dev"}`;
     }
-  } catch {
-    // Build metadata is diagnostic only.
-  }
+  } catch {}
 
-  const ua = navigator.userAgent.toLowerCase();
-  if (ua.includes("brave") || (navigator as any).brave) {
-    browserBadge.textContent = "Brave";
-  } else if (ua.includes("edg/")) {
-    browserBadge.textContent = "Edge";
-  } else if (ua.includes("firefox")) {
-    browserBadge.textContent = "Firefox";
-  } else {
-    browserBadge.textContent = "Chrome";
-  }
+  await refreshUI();
+
+  toggleTokenBtn.addEventListener("click", () => {
+    const hidden = tokenInput.type === "password";
+    tokenInput.type = hidden ? "text" : "password";
+    toggleTokenBtn.textContent = hidden ? "Hide" : "Show";
+  });
+
+  panelBtn.addEventListener("click", async () => {
+    const sidePanel = (chrome as unknown as { sidePanel?: { open(opts: { windowId: number }): Promise<void> } }).sidePanel;
+    if (sidePanel) {
+      const wins = await chrome.windows.getCurrent();
+      if (wins.id !== undefined) await sidePanel.open({ windowId: wins.id }).catch(() => undefined);
+    }
+  });
+
+  scanBtn.addEventListener("click", async () => {
+    scanBtn.disabled = true;
+    scanBtn.textContent = "Scanning...";
+    await api.runtime.sendMessage({ type: "POPUP_SCAN_AUTH" }).catch(() => undefined);
+    await refreshUI();
+    scanBtn.disabled = false;
+    scanBtn.textContent = "Rescan";
+  });
+
+  reconnectBtn.addEventListener("click", async () => {
+    reconnectBtn.disabled = true;
+    await api.runtime.sendMessage({ type: "RECONNECT" }).catch(() => undefined);
+    setTimeout(async () => {
+      await refreshUI();
+      reconnectBtn.disabled = false;
+    }, 900);
+  });
 
   saveBtn.addEventListener("click", async () => {
-    const profileVal = profileInput.value.trim() || "Personal";
-    const tokenVal = tokenInput.value.trim();
-    await api.storage.local.set({ profileLabel: profileVal, bridgeToken: tokenVal });
-    saveBtn.textContent = "Saved! Reconnecting...";
-    statusText.textContent = "Connecting...";
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Connecting...";
+    await api.storage.local.set({
+      profileLabel: profileInput.value.trim() || "Personal",
+      bridgeToken: tokenInput.value.trim(),
+    });
     await api.runtime.sendMessage({ type: "RECONNECT" }).catch(() => undefined);
-    setTimeout(() => {
-      saveBtn.textContent = "Save Settings & Connect";
-      void refreshStatus();
-    }, 1200);
+    setTimeout(async () => {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save & Connect";
+      await refreshUI();
+    }, 1000);
   });
 });

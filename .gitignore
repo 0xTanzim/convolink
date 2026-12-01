@@ -9,6 +9,7 @@ node_modules/
 .taste-skill/
 .astro/
 artifacts/
+reports/
 /tmp/convolink-*
 /tmp/convo-*
 *.tmp

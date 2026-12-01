@@ -78,7 +78,26 @@ export class BrowserLocator {
         "/usr/local/bin/zen",
         path.join(home, ".zen/zen"),
         "/var/lib/flatpak/exports/bin/app.zen_browser.zen",
+        path.join(home, ".local/share/flatpak/exports/bin/app.zen_browser.zen"),
         "/snap/bin/zen",
+      ];
+    }
+    if (lower.includes("firefox") && (lower.includes("dev") || lower.includes("aurora"))) {
+      return [
+        "/usr/bin/firefox-developer-edition",
+        "/usr/local/bin/firefox-developer-edition",
+        "/opt/firefox-dev/firefox",
+        "/opt/firefox-developer-edition/firefox",
+        path.join(home, ".local/bin/firefox-developer-edition"),
+        "/var/lib/flatpak/exports/bin/org.mozilla.firefox",
+      ];
+    }
+    if (lower.includes("firefox") && lower.includes("beta")) {
+      return [
+        "/usr/bin/firefox-beta",
+        "/opt/firefox-beta/firefox",
+        path.join(home, ".local/bin/firefox-beta"),
+        "/snap/bin/firefox",
       ];
     }
     if (lower.includes("firefox")) {
@@ -87,6 +106,7 @@ export class BrowserLocator {
         "/usr/bin/firefox-esr",
         "/snap/bin/firefox",
         "/var/lib/flatpak/exports/bin/org.mozilla.firefox",
+        path.join(home, ".local/share/flatpak/exports/bin/org.mozilla.firefox"),
         "/run/current-system/sw/bin/firefox",
       ];
     }
