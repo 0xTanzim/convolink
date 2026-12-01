@@ -37,13 +37,15 @@ ConvoLink runs as a local [Model Context Protocol](https://modelcontextprotocol.
   </TabItem>
 </Tabs>
 
-## Lean 3-Tool Surface (with `outputSchema`)
+## Lean 3-Tool Surface (`2026-07-28`, `Tasks` + `oneOf` `outputSchema`)
 
-| Tool | Purpose | Annotations |
+| Tool | Purpose | Key Options & Annotations |
 |---|---|---|
-| `convo_ask` | Validate, debug, or query a live browser AI tab and update `.convo/CONTEXT.md` | `openWorldHint: true` |
-| `convo_compare` | Query multiple browser AI models in parallel + optional Stage 2 consensus arbiter | `openWorldHint: true` |
-| `convo_context` | Read-only lookup: `context`, `tabs`, `search`, `export`, `status` | `readOnlyHint: true` |
+| `convo_ask` | Sticky mentor discussion, code review, and cross-tab continuity with `.convo/CONTEXT.md` sync | `session`, `diff`, `files`, `cadence`, `cleanSlate`, `mode`, `tier`, `deepResearch`, `async` (`openWorldHint: true`) |
+| `convo_compare` | Query multiple browser AI models in parallel + optional Stage 2 consensus arbiter | `platforms`, `arbitrate`, `arbiter`, `search`, `deepResearch`, `tier`, `async` (`openWorldHint: true`) |
+| `convo_context` | Read-only lookup: `context`, `tabs`, `search`, `export`, `status` | `action`, `session`, `compact`, `query`, `threadId` (`readOnlyHint: true`) |
+
+Supports `io.modelcontextprotocol/tasks` (`async: true`, `tasks/get`, `tasks/cancel`) for long-running web turns alongside `oneOf` `outputSchema` responses.
 
 ## MCP Resources (`resources/list` & `resources/read`)
 

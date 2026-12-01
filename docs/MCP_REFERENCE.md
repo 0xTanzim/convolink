@@ -1,17 +1,15 @@
-# ConvoLink v2 MCP Reference (Lean 3-Tool Surface)
+# ConvoLink v2 MCP Reference (`2026-07-28`)
 
-> **Terminal Agents:** Prefer `convo discuss` + `convo context --compact` + `skills/convolink/SKILL.md`. Use `convo mcp` for non-shell MCP hosts.
+ConvoLink exposes a **Lean 3-Tool MCP server** over `stdio` (`convo mcp` or `convolink-mcp`) compliant with MCP `2026-07-28`:
 
-## Protocol & Capabilities
+- **Capabilities:** `server/discover`, `io.modelcontextprotocol/tasks` (`async: true`, `tasks/get`, `tasks/cancel`), `oneOf` `outputSchema`, and `convo://context/compact` read-only resource.
+- **Zero-Guess Elicitation:** When workspace config or target tabs are ambiguous, tools return structured `elicitation` prompts so the client can ask the user cleanly before retrying.
+- **Read-Only Advisory Output:** Never writes repo files; returns `snippets[]` (`targetFile`, `targetExists`, `kind`, `code`), `citations[]`, `riskLabels`, and `redactedSecretsCount`.
 
-- **`initialize`:** Negotiates `2025-11-25` (with `2024-11-05` fallback), returning `serverInfo.title`, `instructions`, and `{ tools: {}, resources: {} }`.
-- **`server/discover` (`2026-07-28`):** Stateless discovery returning `supportedVersions: ["2026-07-28", "2025-11-25", "2024-11-05"]`, `instructions`, and capabilities.
-- **Tools (JSON Schema 2020-12 `outputSchema`):**
-  1. `convo_ask` — Validate, debug, review, or query a live browser AI tab and update `.convo/CONTEXT.md`.
-  2. `convo_compare` — Parallel multi-model query (with per-platform split routing) + optional Stage 2 consensus arbiter.
-  3. `convo_context` — Read-only lookup (`action`: `context`, `tabs`, `search`, `export`, `status`).
-- **Resources (`resources/list`, `resources/read`):**
-  - `convo://context/compact` (`text/markdown`)
-  - `convo://context/full` (`text/markdown`)
-  - `convo://session` (`application/json`)
-  - Missing resource URIs return JSON-RPC `-32602` (`Invalid Params`).
+## Tools
+
+| Tool | Role | Key Input Parameters |
+| :--- | :--- | :--- |
+| **`convo_ask`** | Sticky mentor discussion, code review, and cross-tab continuity with `.convo/CONTEXT.md` sync | `prompt`, `platform?`, `targetId?`, `threadUrl?`, `files?`, `session?`, `diff?`, `cleanSlate?`, `cadence?`, `mode?`, `think?`, `search?`, `deepResearch?`, `tier?`, `async?`, `newChat?`, `openTab?`, `workspaceRoot?` |
+| **`convo_compare`** | Parallel multi-model query with per-platform routing and Stage 2 Arbiter synthesis | `prompt`, `platforms?`, `arbitrate?`, `arbiter?`, `mode?`, `think?`, `search?`, `deepResearch?`, `tier?`, `async?`, `threads?`, `continue?`, `workspaceRoot?` |
+| **`convo_context`** | Read-only workspace brief, live tab list, bookmark search, live export, or config status | `action?` (`context \| tabs \| search \| export \| status`), `session?`, `query?`, `threadId?`, `format?`, `compact?`, `workspaceRoot?` |

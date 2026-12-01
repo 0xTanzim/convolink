@@ -1,47 +1,29 @@
-# ConvoLink v2 System Architecture Specification
+# ConvoLink v2 Architecture (`v2.0.0-alpha.1`)
 
-**Project:** ConvoLink (`convolink` / `convo`)
-**Paradigm:** Hexagonal Architecture (Ports and Adapters) with Strict Inversion of Control (IoC)
-**Target Environments:** Linux (`XDG` + `tmpfs`), macOS, Windows
-**Runtime:** TypeScript 7+ (Strict ESM), Bun runtime, Rust (`native/convo-host`)
-
----
-
-## 1. High-Level Hexagonal Topology
+ConvoLink follows **Hexagonal Architecture (Ports & Adapters)** with strict inversion of control.
 
 ```text
-                  INBOUND ENTRYPOINTS (Driving Adapters)
-       ┌──────────────────────────┬──────────────────────────┐
-       │   MCP Server (stdio)     │      Smart CLI (`convo`) │
-       │ 3 Tools + Resources      │ discuss, context, init,  │
-       │ (2025-11-25 / 2026-07-28)│ use, ask, compare, ext   │
-       └────────────┬─────────────┴─────────────┬────────────┘
-                    │                           │
-                    ▼                           ▼
-┌────────────────────────────────────────────────────────────────────────────┐
-│                       CONVOLINK PURE DOMAIN KERNEL                         │
-│           (src/core/ — Pure TypeScript, Zero Browser/DB Imports)           │
-│                                                                            │
-│  ┌──────────────────────┐  ┌──────────────────────┐  ┌──────────────────┐  │
-│  │ SessionOrchestrator  │  │ DiscussionSession    │  │   PolicyService  │  │
-│  │ • AskPipeline        │  │ • ContextCompiler    │  │ • Secret Scrubber│  │
-│  │ • ComparisonEngine   │  │ • AuthMatrixService  │  │ • Risk Tagger    │  │
-│  └──────────┬───────────┘  └──────────┬───────────┘  └────────┬─────────┘  │
-└─────────────┼─────────────────────────┼───────────────────────┼────────────┘
-              │                         │                       │
-              ▼ (BrowserPort)           ▼ (SessionPointerPort)  ▼ (PlatformPort)
-┌─────────────────────────┐  ┌──────────────────────┐  ┌─────────────────────┐
-│   BROWSER TRANSPORTS    │  │  WORKSPACE STORAGE   │  │  PLATFORM DRIVERS   │
-│ • ExtensionBridgeAdapter│  │ • SessionPointer     │  │ • ChatGPT / Claude  │
-│ • FirefoxBidiAdapter    │  │   (.convo/session)   │  │ • DeepSeek / Gemini │
-│ • RawCdpAdapter         │  │ • Context Brief      │  │ • Companion Engine  │
-│ • CompositeBrowser      │  │   (.convo/CONTEXT.md)│  │   (Shadow DOM + v3) │
-└─────────────────────────┘  └──────────────────────┘  └─────────────────────┘
+[Inbound Entrypoints]  cli.ts / mcp.server.ts (Lean 3-Tool MCP 2026-07-28)
+         │
+         ▼
+[Pure Domain Kernel]   src/core/  (0 browser/network imports, <= 200 LOC/file)
+  ├── services/        orchestrator, tab-thread-resolver, prompt-packet-builder,
+  │                    response-parser, platform-safety-governor, human-cadence,
+  │                    comparison-engine, context-compiler, lock.service, policy.service
+  └── ports/           BrowserPort, PlatformPort, ThreadStore, PolicyGatePort,
+                       ContextCompilerPort
+         │
+         ▼
+[Infrastructure]       src/adapters/
+  ├── browsers/        extension-bridge.adapter, firefox-bidi.adapter, raw-cdp.adapter
+  ├── platforms/       chatgpt, claude, deepseek, gemini + settling-detector
+  └── storage/         workspace-sink, session-pointer, bookmark-store
 ```
 
-## 2. Architectural Boundaries
+## Architectural Invariants
 
-- **`src/core/` Isolation:** Zero browser automation, WebSocket, or SQLite imports; max **200 LOC** per file, **80 LOC** per function, nesting depth `<= 3`.
-- **Browser-First Truth:** Conversations remain inside live authenticated browser sessions; workspace continuity uses `.convo/session.json`, cumulative `.convo/CONTEXT.md`, and bounded 100-entry bookmarks.
-- **Per-Platform Split Routing:** `CompositeBrowserAdapter` routes per-platform `.convo/config.json` v2 bindings across `extension-bridge` (`:9224`), `firefox-bidi` (`:9223`), and `raw-cdp` (`:9222`).
-- **Safety & Locking:** PID-aware `tmpfs` mutex locks (`$XDG_RUNTIME_DIR/convolink/`), non-blocking `PolicyService` secret redaction, and safe `disconnect()` semantics without calling `browser.close()`.
+1. **Zero-Import Domain Isolation:** Files in `src/core/` must never import Playwright, Puppeteer, WebSocket, or browser transport libraries.
+2. **Browser-Native Durable Truth:** Live authenticated browser threads remain canonical; workspace state stores lightweight JSONL session pointers, bookmarks, and `.convo/sessions/<session>/CONTEXT.md` briefs (no SQLite duplication).
+3. **MV3 Passive Default & Account Safety:** Companion Extension defaults to `wakeMode: "none"` (`autoDiscardable: false` + `MutationObserver`) without attaching `chrome.debugger`. `PlatformSafetyGovernor` enforces `cadence: "human"` pacing, idle-tab reuse, and instant cooldown lockouts on challenge/rate-limit signals.
+4. **Anti-Hallucination & Quarantine:** `ResponseParserService` extracts read-only `snippets[]` with local `targetExists` verification and DOM-grounded `citations[]`. Truncated or `potential_prompt_injection`-flagged replies are quarantined from `.convo/CONTEXT.md`.
+5. **Safe Detach & `tmpfs` Mutex:** ConvoLink never calls `browser.close()`. Per-tab locks live in `$XDG_RUNTIME_DIR/convolink/` with PID liveness checks and heartbeat renewal.

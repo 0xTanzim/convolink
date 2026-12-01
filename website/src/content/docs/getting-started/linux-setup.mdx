@@ -14,7 +14,7 @@ Under `AGENTS.md` §4, ConvoLink conforms strictly to the **XDG Base Directory S
 | Directory | Default Path | Purpose | Storage Medium |
 | :--- | :--- | :--- | :--- |
 | `$XDG_RUNTIME_DIR/convolink/` | `/run/user/<UID>/convolink/` | PID-Aware Mutex Locks | `tmpfs` (RAM) |
-| `$XDG_DATA_HOME/convolink/` | `~/.local/share/convolink/` | SQLite FTS5 Ledger | Persistent SSD/HDD |
+| `$XDG_DATA_HOME/convolink/` | `~/.local/share/convolink/` | Session Bookmarks & Safety State | Persistent SSD/HDD |
 | `$XDG_CONFIG_HOME/convolink/` | `~/.config/convolink/` | Pairing Tokens & Active Profiles | Persistent SSD/HDD |
 
 ### Why `tmpfs` for Mutex Locks?

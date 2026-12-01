@@ -21,17 +21,17 @@ ConvoLink is engineered according to 17 formal Architecture Decision Records (AD
 - **Decision:** Web AI DOM structures change weekly. ConvoLink platform drivers define an ordered fallback array of semantic CSS selectors, resolving dynamically via in-page probes.
 - **Consequence:** Resilient against A/B testing and upstream markup updates.
 
-### ADR-004: Multi-File Code Extraction with Path Traversal Containment
-- **Decision:** When upstream models tag code blocks with `// filepath: path/to/file.ts`, `WorkspaceFileSinkAdapter` parses them and enforces strict path containment against the target directory.
-- **Consequence:** Prevents directory traversal attacks (`../../etc/passwd`) while providing automated workspace hydration.
+### ADR-004: Read-Only Advisory Snippets & Anti-Hallucination Grounding
+- **Decision:** ConvoLink never overwrites local workspace source files. `ResponseParserService` extracts code blocks into read-only `snippets[]` with local `targetExists` validation and DOM-grounded `citations[]`, while quarantining `truncated` or prompt-injection-suspect replies from `.convo/CONTEXT.md`.
+- **Consequence:** Prevents unverified LLM path hallucinations and preserves strict local agent edit control.
 
 ### ADR-005: PID-Aware `tmpfs` Mutex Locking
-- **Decision:** Concurrent prompt collisions are prevented via lock files in `$XDG_RUNTIME_DIR/convolink/` (RAM-backed `tmpfs`).
+- **Decision:** Concurrent prompt collisions are prevented via lock files in `$XDG_RUNTIME_DIR/convolink/` (RAM-backed `tmpfs`) with heartbeat lease renewal for long-running streams.
 - **Consequence:** Eliminates SSD wear. Dead locks from crashed processes are automatically reclaimed using `process.kill(pid, 0)`.
 
-### ADR-006: SQLite FTS5 Ledger with WAL Mode
-- **Decision:** Conversation turns are indexed symmetrically (user prompts + assistant responses) into SQLite FTS5 with Write-Ahead Logging (`PRAGMA journal_mode = WAL`).
-- **Consequence:** Millisecond full-text search across days of accumulated R&D history.
+### ADR-006: Browser-Native Truth & `PlatformSafetyGovernor`
+- **Decision:** Live browser threads remain canonical (replacing local SQLite duplication), while `PlatformSafetyGovernor` enforces `wakeMode: "none"` (MV3 passive `autoDiscardable: false` + `MutationObserver`), randomized `cadence: "human"` pacing, and instant cooldown lockouts on challenge or rate-limit signals.
+- **Consequence:** Zero stale transcript drift and strong consumer-account protection without `chrome.debugger` focus theft.
 
 ### ADR-007: Non-Blocking Outbound PolicyGate
 - **Decision:** Sensitive secrets (OpenAI keys, GitHub PATs, AWS secrets, `.env` pairs) are automatically scrubbed to `[REDACTED_SECRET]` before transmission. Destructive command detection never pauses stdio.

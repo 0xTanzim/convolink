@@ -17,8 +17,10 @@ describe("AX & Harness Engineering Doc Contracts", () => {
 
   it("keeps llms.txt, llms-full.txt, website public llms, docs, and skill refs clean of v1 context noise", () => {
     const files = [
+      "README.md",
       "llms.txt",
       "llms-full.txt",
+      "website/public/llms.txt",
       "website/public/llms-full.txt",
       "skills/convolink/SKILL.md",
       "skills/convolink/references/cli.md",
@@ -27,14 +29,28 @@ describe("AX & Harness Engineering Doc Contracts", () => {
       "docs/CLI_REFERENCE.md",
       "docs/MCP_REFERENCE.md",
       "docs/ARCHITECTURE.md",
+      "docs/ADR.md",
       "docs/AI_HARNESSES.md",
       "docs/EXTENSION_CONTROL.md",
       "docs/PROJECT_BRIEF.md",
       "docs/MASTER_SPEC.md",
     ];
-    const banned = ["convo_onboard", "convo_setup", "convo_profile", "agent-browser", "SQLite FTS5", "Version: 1.3.7"];
+    const banned = ["convo_onboard", "convo_setup", "convo_profile", "agent-browser", "SQLite FTS5", "Version: 1.3.7", "--write-files"];
     for (const rel of files) {
       const text = fs.readFileSync(path.join(ROOT, rel), "utf8");
+      for (const term of banned) {
+        expect(text).not.toContain(term);
+      }
+    }
+
+    const webDocsDir = path.join(ROOT, "website/src/content/docs");
+    const walkMdx = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name);
+        return entry.isDirectory() ? walkMdx(full) : full.endsWith(".mdx") ? [full] : [];
+      });
+    for (const mdxPath of walkMdx(webDocsDir)) {
+      const text = fs.readFileSync(mdxPath, "utf8");
       for (const term of banned) {
         expect(text).not.toContain(term);
       }

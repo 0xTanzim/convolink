@@ -1,33 +1,33 @@
 ---
-title: Multi-File Code Extraction (-w)
-description: Automatically parse and persist production code blocks from upstream AI responses.
+title: Advisory Snippets & Context Attachments
+description: Attach read-only source slices and git diffs, and inspect grounded read-only snippets[] and citations[] without auto-writing repo files.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-When an upstream model generates production files, copying and pasting multiple files across nested directory trees is tedious and prone to human error.
+ConvoLink **never overwrites local workspace source files** (automatic file writing was removed in v2). Instead, `ResponseParserService` parses code blocks and DOM links into read-only advisory payloads while your local coding agent decides what to apply.
 
-With `-w` (or `--write-files`), ConvoLink automatically parses code blocks tagged with standard filepath directives, creates parent directories recursively, and writes them directly to your workspace.
+## Outbound Read-Only Context (`--files` & `--diff`)
 
-## Usage
-
-Request the upstream model to format code using `// filepath:` directives:
+Attach bounded workspace context directly to `convo discuss`, `convo ask`, or `convo compare`:
 
 ```bash
-convo ask --platform claude \
-  "Provide the ring buffer implementation with // filepath: src/ring-buffer.ts and // filepath: tests/ring-buffer.test.ts" \
-  -w --out-dir .
+convo discuss --mode debug \
+  --diff \
+  --files src/core/services/lock.service.ts:1-80,src/core/ports/browser.port.ts:1-60 \
+  "Lock leases expire during long streams. Diagnose the heartbeat gap."
 ```
 
-```text
-✅ Parsed 2 file artifact(s):
-  • Written: src/ring-buffer.ts (2,104 bytes)
-  • Written: tests/ring-buffer.test.ts (1,450 bytes)
-```
+- `--files <csv>` — Supports `path:start-end` line slicing so only relevant code enters the web prompt.
+- `--diff` — Attaches `git diff HEAD` (plus secret scrubbing via `PolicyGatePort`).
+- `--review` — Runs a structured pre-delivery review over your current diff.
 
-## Security & Path Traversal Guards
+## Inbound Advisory Output (`snippets[]` & `citations[]`)
 
-ConvoLink's `WorkspaceFileSinkAdapter` enforces strict containment:
-- Relative paths are resolved against `--out-dir`.
-- Any path containing malicious directory traversal sequences (e.g. `../../etc/passwd` or `// filepath: /absolute/path`) is immediately rejected with a security violation.
-- Existing files are protected unless `--overwrite` is explicitly specified.
+In `--json` or MCP `structuredContent`, replies include:
+- `snippets[]` — Extracted code/diff blocks with `targetFile`, `targetExists` (checked locally against your repo), `kind`, and `code`.
+- `citations[]` — Grounded links harvested from platform DOM elements (`CitationLink`).
+
+<Aside type="caution">
+  Always verify `targetExists` and `[NEEDS_LOCAL_VERIFY]` claims locally before applying edits. Responses flagged with `truncated` or `potential_prompt_injection` are quarantined from `.convo/CONTEXT.md`.
+</Aside>

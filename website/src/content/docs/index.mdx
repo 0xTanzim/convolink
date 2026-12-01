@@ -27,16 +27,16 @@ It uses your existing signed-in browser sessions. Model access and account plans
 
 <CardGrid stagger>
   <Card title="Keep the conversation" icon="document">
-    Save prompts and replies in a local SQLite ledger. Search past conversations, export a thread, or resume it later.
+    Keep live browser threads as your canonical history with session-scoped `.convo/CONTEXT.md` briefs, bookmark search, and compaction recovery.
   </Card>
   <Card title="Ask the right model" icon="laptop">
-    Send a task from the terminal or an agent to ChatGPT, Claude, DeepSeek, or Gemini in your authenticated browser session.
+    Send tasks from the terminal or an agent to ChatGPT, Claude, DeepSeek, or Gemini in your authenticated browser session with human-cadence safety protection.
   </Card>
   <Card title="Compare before you build" icon="puzzle">
-    Run a prompt across several models, review each answer, and optionally ask an arbiter model to synthesize a recommendation.
+    Run a prompt across several models in parallel, inspect each answer, and optionally ask an arbiter model to synthesize a recommendation.
   </Card>
   <Card title="Bring results into your project" icon="document">
-    Extract code files from responses, connect the MCP server to an AI harness, and keep browser automation behind explicit transports.
+    Receive read-only `snippets[]` (`targetExists`) and `citations[]`, connect the Lean 3-Tool MCP server (`2026-07-28`), and stay on explicit transports.
   </Card>
 </CardGrid>
 
@@ -44,40 +44,41 @@ It uses your existing signed-in browser sessions. Model access and account plans
 
 ```mermaid
 flowchart LR
-  Agent[Local coding agent or CLI] -->|ask, compare, manage| Link[ConvoLink]
+  Agent[Local coding agent or CLI] -->|discuss, compare, context| Link[ConvoLink]
   Link -->|extension, BiDi, or CDP| Browser[Your signed-in browser]
   Browser --> Models[ChatGPT · Claude · DeepSeek · Gemini]
-  Link <--> Ledger[(Local conversation ledger)]
-  Models -->|responses and code| Link
-  Link -->|files, history, context| Agent
+  Link <--> State[(Workspace .convo/ pointers & briefs)]
+  Models -->|responses, snippets, citations| Link
+  Link -->|read-only advisories & context| Agent
 ```
 
 ### Context bridge
 
-ConvoLink stores both sides of each exchange in a local SQLite ledger. Use `convo search` to find decisions and prior answers, `convo export` to share a thread, and `convo resume` to return to a saved conversation. A compiled `.convo/CONTEXT.md` can give an agent a concise project history.
+ConvoLink treats your authenticated browser thread as the durable source of truth and maintains lightweight session pointers and `.convo/sessions/<session>/CONTEXT.md` briefs. Use `convo context --compact --if-active` to recover after context compaction, `convo search` for bookmarks, `convo export` to share a thread, and `convo resume` to reopen it.
 
 ### Intelligence bridge
 
-Use `convo ask` when one model should help with a focused task. Use `convo compare` when you want independent proposals, a second opinion, or a synthesized answer. Search and extended reasoning options depend on the selected platform and its web interface.
+Use `convo discuss` for sticky mentor threads with automatic cross-platform handovers (`-p <platform>`), `--diff`, and `--files path:start-end`. Use `convo compare` when you want independent proposals or Stage 2 Arbiter synthesis with `--search` and `--arbitrate`.
 
 ### Capability bridge
 
-ConvoLink can read and operate supported browser tabs, continue long responses, and extract file paths marked in generated code. The transport defines the available browser operations: the Companion Extension is the normal choice for an everyday Chromium profile; Firefox and Zen can use native BiDi; CDP is for a dedicated Chromium profile.
+ConvoLink operates silently in background tabs via the Companion Extension (`wakeMode: "none"` MV3 passive default, no `chrome.debugger` focus theft), native Firefox/Zen BiDi, or isolated CDP fallback, guarded by `PlatformSafetyGovernor` and PID-aware `tmpfs` mutex locks.
 
 ## Common workflows
 
 <Tabs>
-  <TabItem label="Ask from the terminal">
+  <TabItem label="Discuss from the terminal">
     ```bash
-    convo ask --platform claude "Review this migration plan for data-loss risks."
+    convo discuss --mode review --diff --stream \
+      "Review this migration plan for data-loss risks."
     ```
-    Use a focused question when you already know which model and browser session you want.
+    Continue your sticky workspace mentor thread with `git diff` attached read-only.
   </TabItem>
   <TabItem label="Compare model answers">
     ```bash
     convo compare "Propose a safe rollout plan for this schema change." \
       --platforms chatgpt,claude,deepseek \
-      --arbitrate --arbiter claude
+      --search --arbitrate --arbiter claude
     ```
     Compare independent answers before committing to an implementation.
   </TabItem>
@@ -85,14 +86,14 @@ ConvoLink can read and operate supported browser tabs, continue long responses, 
     ```bash
     bunx -y convolink@latest mcp
     ```
-    Register ConvoLink as an MCP server in your coding agent. The server exposes tools for onboarding, setup, asking, comparing, tab management, search, and thread history.
+    Register ConvoLink as a Lean 3-Tool MCP (`2026-07-28`) server exposing `convo_ask`, `convo_compare`, and `convo_context` with `Tasks`, `oneOf` `outputSchema`, and `convo://context/compact`.
   </TabItem>
-  <TabItem label="Save generated files">
+  <TabItem label="Attach source slices read-only">
     ```bash
-    convo ask --platform deepseek -w --out-dir ./src \
-      "Implement the parser. Put the file path above each code block using // filepath:."
+    convo discuss --platform deepseek --files src/parser.ts:1-120 \
+      "Audit edge cases in this parser and propose read-only snippets."
     ```
-    Use `// filepath: relative/path` markers in the answer when you want code blocks written to files.
+    Receive grounded `snippets[]` (`targetExists`) and `citations[]` without overwriting local files.
   </TabItem>
 </Tabs>
 

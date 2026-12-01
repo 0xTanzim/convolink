@@ -9,10 +9,10 @@ ConvoLink provides a unified CLI exposed as `convo` and `convolink`, with an opt
 
 | Command | Primary Usage | Functional Purpose |
 | :--- | :--- | :--- |
-| `discuss` | `convo discuss "<prompt>" [--diff] [--files] [--review] [--stream]` | Primary sticky mentor thread updating `.convo/session.json` & `.convo/CONTEXT.md` |
-| `context` | `convo context [--compact] [--json]` | Print distilled `<200`-token `.convo/CONTEXT.md` brief & session state |
-| `ask` | `convo ask "<prompt>" [flags]` | Single-shot or tab-targeted prompt with optional artifact extraction (`-w`) |
-| `compare` | `convo compare "<prompt>" --platforms ... [--arbitrate]` | Multi-model parallel comparison + Stage 2 consensus arbiter |
+| `discuss` | `convo discuss "<prompt>" [--mode] [--diff] [--files] [--review] [--cadence] [--stream]` | Primary sticky mentor thread updating `.convo/sessions/` & `.convo/CONTEXT.md` |
+| `context` | `convo context [--compact] [--if-active] [--session] [--json]` | Print distilled `<200`-token `.convo/CONTEXT.md` brief & session state |
+| `ask` | `convo ask "<prompt>" [--files] [--mode] [--tier] [--cadence] [--clean-slate]` | Single-shot or tab-targeted prompt returning read-only `snippets[]` & `citations[]` |
+| `compare` | `convo compare "<prompt>" --platforms ... [--search] [--arbitrate]` | Multi-model parallel comparison + Stage 2 consensus arbiter |
 | `init` | `convo init [--auto] [--json]` | Inspect live Auth Readiness Matrix across browsers & profiles |
 | `use` | `convo use <idx> [--chatgpt <idx>]` | Bind workspace browser/platforms in `.convo/config.json` v2 |
 | `list` | `convo list [--json]` | List currently open AI browser tabs |
@@ -20,8 +20,8 @@ ConvoLink provides a unified CLI exposed as `convo` and `convolink`, with an opt
 | `resume` | `convo resume <threadId>` | Re-open a bookmarked thread URL in the browser |
 | `export` | `convo export <threadId> [--format markdown\|json]` | Export live browser conversation |
 | `search` | `convo search <query>` | Search thread bookmarks & `.convo/CONTEXT.md` |
-| `doctor` | `convo doctor [--fix]` | Inspect sockets, tabs, and reclaim stale `tmpfs` locks with `--fix` |
-| `ext` | `convo ext <pair\|status\|install-host\|install-firefox>` | Manage Companion Extension v2, `convo-host`, & Firefox Dev `.xpi` |
+| `doctor` | `convo doctor [--fix]` | Inspect extension pairing, host, tabs, safety cooldowns, and `tmpfs` locks |
+| `ext` | `convo ext <pair\|status\|reload\|safety-reset\|install-host\|install-firefox>` | Manage Companion Extension, hot-reload, safety cooldown reset, & `convo-host` |
 | `skill` | `convo skill install --harness <name\|all> [--with-hooks]` | Install `SKILL.md` & compaction-recovery hooks |
 | `daemon` | `convo daemon <status\|start\|stop\|restart>` | Manage background bridge daemon |
 | `mcp` | `convo mcp` | Launch Lean 3-Tool MCP server (`stdio`) |

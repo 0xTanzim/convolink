@@ -13,11 +13,11 @@ When designing critical database schemas, concurrency locks, or security protoco
 
 ```bash
 convo compare \
-  "Evaluate distributed SQLite (Litestream/LiteFS) vs PostgreSQL for a multi-tenant event ledger. Identify write amplification and edge-case failure modes." \
+  "Compare MV3 passive MutationObserver streaming vs CDP Fetch interception for background browser tabs." \
   --platforms chatgpt,claude,deepseek,gemini \
+  --search \
   --arbitrate \
-  --arbiter deepseek \
-  --out-dir ./comparison-results
+  --arbiter claude
 ```
 
 ```mermaid
@@ -30,7 +30,7 @@ flowchart TD
 
     GPT & Claude & DS & Gemini --> Settler["Parallel Stream Settling"]
     Settler --> Arbiter["Stage 2 Technical Arbiter<br/>(a model you choose)"]
-    Arbiter --> Report["./comparison-results/REPORT.md<br/>• Points of Consensus<br/>• Key Trade-offs<br/>• Recommended Path"]
+    Arbiter --> Report["Synthesized Consensus<br/>• Points of Consensus<br/>• Key Trade-offs<br/>• Recommended Path"]
 ```
 
 ## Flags for `convo compare`
@@ -39,10 +39,12 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | `--platforms` | string | `chatgpt,deepseek,gemini` | Comma-separated list of target models. |
 | `--arbitrate` | boolean | `false` | Triggers Stage 2 Arbiter consensus synthesis. |
-| `--arbiter` | string | `deepseek` | Designated judge model to synthesize responses. |
-| `--mode` | string | `parallel` | `parallel` (staggered 250ms) or `sequential`. |
-| `--out-dir` | path | `./artifacts` | Directory where `REPORT.md` is persisted. |
-| `--timeout` | number | `120000` | Timeout in ms per model execution. |
+| `--arbiter` | string | `claude` | Designated judge model to synthesize responses. |
+| `--mode` | string | `architect` | Cognitive mode (`research`, `critique`, `architect`, `debug`, `review`). |
+| `--tier` | string | `standard` | Model tier (`fast`, `standard`, `deep`). |
+| `--search` / `--research` | boolean | `false` | Enable live web search or Deep Research toggles. |
+| `--threads` | string | `sticky` | Thread reuse mode (`sticky` or `new`). |
+| `--continue` | boolean | `false` | Continue previous comparison threads. |
 
 <Aside type="tip">
   By leveraging your existing web subscriptions, you can run rigorous multi-model consensus daily without accumulating metered API token invoices.

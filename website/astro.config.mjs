@@ -45,8 +45,8 @@ export default defineConfig({
           items: [
             { label: "Command Reference", slug: "commands/overview" },
             { label: "Multi-Model Arbitration", slug: "commands/compare-arbitrate" },
-            { label: "Ledger FTS5 Search", slug: "commands/search" },
-            { label: "File Extraction (-w)", slug: "commands/artifact-extraction" },
+            { label: "Bookmark & Brief Search", slug: "commands/search" },
+            { label: "Advisory Snippets & Context", slug: "commands/artifact-extraction" },
           ],
         },
         {

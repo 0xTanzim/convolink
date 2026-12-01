@@ -4,9 +4,9 @@
 
 ## Core Agent Entry Points
 
-- [Agent Skill (SKILL.md)](https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/SKILL.md): Primary progressive-disclosure CLI-first skill (`convo discuss`, `convo context --compact`, `convo init`, `convo use`).
-- [CLI Reference](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/cli.md): `convo discuss`, `convo ask`, `convo compare`, `convo context`, `convo init`, `convo use`, `convo --schema`, non-TTY auto-formatting, `--max-chars` spill guard, and exit codes (`0, 2, 3, 4, 5, 6`).
-- [Browser Transports](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/browsers.md): Companion Extension v2 (`extension-bridge` `:9224` + Native Messaging `convo-host`), `firefox-bidi` (`:9223`), and `raw-cdp` (`:9222`), plus per-platform split routing.
-- [Lean 3-Tool MCP](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md): `convo_ask`, `convo_compare`, `convo_context`, MCP `2026-07-28` `server/discover`, `outputSchema`, and `convo://context/compact` resources.
-- [Mentor Workflow & Hooks](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mentor-workflow.md): Continuous thread retention and compaction-recovery hooks (`convo skill install --harness all --with-hooks`).
+- [Agent Skill (SKILL.md)](https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/SKILL.md): Primary progressive-disclosure CLI-first skill (`convo discuss`, `convo context --compact --if-active`, `convo init`, `convo use`).
+- [CLI Reference](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/cli.md): `convo discuss`, `convo ask`, `convo compare`, `convo context`, `convo ext`, `convo --schema`, non-TTY auto-formatting, `--max-chars` spill guard, and exit codes (`0, 2, 3, 4, 5, 6`).
+- [Browser Transports](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/browsers.md): Companion Extension (`extension-bridge` `:9224`, `wakeMode: "none"` MV3 passive default + Rust `convo-host`), `firefox-bidi` (`:9223`), and `raw-cdp` (`:9222`), plus per-platform split routing.
+- [Lean 3-Tool MCP](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md): `convo_ask`, `convo_compare`, `convo_context`, MCP `2026-07-28` `server/discover`, `io.modelcontextprotocol/tasks`, `oneOf` `outputSchema`, and `convo://context/compact` resources.
+- [Mentor Workflow & Hooks](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mentor-workflow.md): Continuous thread retention, `PlatformSafetyGovernor` human-cadence protection, and compaction-recovery hooks.
 - [Full LLM Context Bundle (llms-full.txt)](https://raw.githubusercontent.com/0xTanzim/convolink/main/llms-full.txt): Complete v2 architecture, CLI, MCP, and transport reference.

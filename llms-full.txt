@@ -1,19 +1,22 @@
 # ConvoLink v2: Complete Agentic Context & Reference
 
-Version: 2.0.0-beta.1
-Date: November 2026
+Version: 2.0.0-alpha.1
+Date: December 2026
 Repository: https://github.com/0xTanzim/convolink
 
 ---
 
 ## 1. Architecture Summary
 
-- **Browser-First Truth:** Conversations remain inside the user's live authenticated browser sessions. Workspace continuity lives in `.convo/session.json` and cumulative `.convo/CONTEXT.md` (preserving architectural decisions and invariants across turns).
+- **Browser-First Truth:** Live authenticated browser threads remain canonical (no SQLite duplication). Workspace continuity lives in `.convo/sessions/<session>/`, bookmarks, and cumulative `.convo/CONTEXT.md`.
 - **Three Live Transports:**
-  1. `extension-bridge` (`:9224`, Protocol v3 push streaming + Rust `convo-host` Native Messaging) — default for Chrome, Brave, Edge, Chromium, and Firefox Developer Edition (`.xpi`).
+  1. `extension-bridge` (`:9224`, Protocol v3 push streaming + Rust `convo-host` Native Messaging) — default for Chrome, Brave, Edge, Chromium, and Firefox Developer Edition. Uses `wakeMode: "none"` (MV3 passive `autoDiscardable: false` + `MutationObserver`) without attaching `chrome.debugger`.
   2. `firefox-bidi` (`:9223`) — persistent WebDriver BiDi for Firefox Release, Firefox Beta, and Zen Browser.
-  3. `raw-cdp` (`:9222`) — direct Chrome DevTools Protocol for dedicated dev profiles.
-- **Per-Platform Split Routing:** Bind different browsers per platform in `.convo/config.json` v2 (`convo use 1 --chatgpt 2`) and execute multi-model comparisons seamlessly across Chrome + Zen.
+  3. `raw-cdp` (`:9222`) — direct Chrome DevTools Protocol for dedicated `--user-data-dir` profiles.
+- **Safety & Anti-Hallucination:**
+  - `PlatformSafetyGovernor`: enforces `cadence: "human"` randomized pacing, `adoptIdleHome` tab reuse, and instant non-retryable cooldown lockouts on `challenge-detected`, `rate-limited`, or `account-restricted` (clear via `convo ext safety-reset -p <platform>`).
+  - **Read-Only Advisory Output:** Never writes repo files; returns `snippets[]` (`targetFile`, `targetExists`, `kind`, `code`) and DOM-grounded `citations[]`. Quarantines `truncated` or `potential_prompt_injection` responses out of `.convo/CONTEXT.md`.
+- **Per-Platform Split Routing & Workflow Defaults:** `.convo/config.json` v2 stores per-platform browser routes (`convo use 1 --chatgpt 2`) and `workflow` defaults.
 
 ---
 
@@ -21,27 +24,27 @@ Repository: https://github.com/0xTanzim/convolink
 
 ```bash
 convo --schema                             # Inspect exact JSON command grammar & exit codes
-convo discuss "<prompt>" --stream          # Sticky mentor thread + cumulative .convo/CONTEXT.md
-convo discuss --diff "<question>"          # Attach git diff HEAD
-convo discuss --files src/a.ts,src/b.ts    # Attach workspace source files
+convo context --compact --if-active        # <200-token compaction recovery brief (run first!)
+convo discuss "<prompt>" --mode architect --stream
+convo discuss --diff --files src/a.ts:1-80 "<question>"
 convo discuss --review                     # Pre-delivery code review
 convo discuss --max-chars 4000 "<prompt>"  # Bound stdout; spill full reply to .convo/last-reply.md
-convo context --compact                    # <200-token compaction recovery brief
 convo init --json                          # Live Auth Readiness Matrix
 convo use 1 [--chatgpt 2]                  # 1-command workspace binding
-convo compare "<prompt>" --platforms chatgpt,claude,deepseek --arbitrate
+convo compare "<prompt>" --platforms chatgpt,claude,deepseek --search --arbitrate
+convo ext <pair|status|reload|safety-reset|install-host|install-firefox>
 convo skill install --harness all --with-hooks
 ```
 
-**Exit Codes:** `0` success · `2` config/argument error · `3` transport/browser offline · `4` login/CAPTCHA/busy · `5` page timeout · `6` internal error.
+**Exit Codes:** `0` success · `2` config/argument error · `3` transport/browser offline · `4` login/CAPTCHA/cooldown/busy · `5` page timeout · `6` internal error.
 Non-TTY `stdout` automatically switches to clean `agent` formatting (`--format agent|human`).
 
 ---
 
 ## 3. Lean 3-Tool MCP Server (`convo mcp`)
 
-- Supports `initialize` (`2025-11-25` / `2024-11-05` with `instructions`), `server/discover` (`2026-07-28`), JSON Schema 2020-12 `outputSchema`, `notifications/progress`, and MCP `resources` (`convo://context/compact`, `convo://context/full`, `convo://session`).
+- Supports `initialize` (`2025-11-25` / `2024-11-05` with `instructions`), `server/discover` (`2026-07-28`), `io.modelcontextprotocol/tasks` (`async: true`, `tasks/get`, `tasks/cancel`), `oneOf` JSON Schema 2020-12 `outputSchema`, `notifications/progress`, and MCP `resources` (`convo://context/compact`, `convo://context/full`, `convo://session`).
 - **Tools:**
-  1. `convo_ask`: Submit prompt to a live browser AI tab and update `.convo/CONTEXT.md`.
+  1. `convo_ask`: Sticky mentor discussion & code review (`session`, `diff`, `files`, `cadence`, `cleanSlate`, `mode`, `tier`, `deepResearch`, `async`), updating `.convo/CONTEXT.md` and returning read-only `snippets[]` (`targetExists`) + `citations[]`.
   2. `convo_compare`: Parallel multi-model query with optional Stage 2 consensus arbiter.
   3. `convo_context`: Read-only lookup (`action`: `context`, `tabs`, `search`, `export`, `status`).

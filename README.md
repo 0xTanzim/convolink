@@ -243,189 +243,24 @@ again. The Companion Extension is an optional alternative for these browsers.
 
 #### Path B: CDP for a dedicated Chromium profile
 
-Use this path for automation, headless runs, or a separate browser profile. On Chrome 136+
-remote debugging requires `--user-data-dir` to point to a non-default directory. This keeps
-the debug session separate from your everyday browser profile. Use the same directory on
-later launches to retain that profile's logins.
-
-The CDP port is `9222`; the Companion Extension bridge uses `9224`.
-Each command below creates or reuses a separate profile directory. Sign in to your AI sites
-in that profile once; those logins persist there between launches.
-
-<details>
-<summary><b>🐧 Fedora & RHEL / CentOS Linux</b></summary>
-
-```bash
-# Launch Chrome with an isolated CDP profile
-google-chrome \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chrome-cdp" &
-```
-
-</details>
-
-<details>
-<summary><b>🐧 Ubuntu, Debian, Linux Mint & Pop!_OS</b></summary>
-
-```bash
-# Standard APT Google Chrome
-google-chrome \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chrome-cdp" &
-
-# Chromium (APT or Snap)
-chromium-browser \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chromium-cdp" &
-```
-
-*Note for Snap/Flatpak users: ConvoLink automatically discovers sandboxed binaries at `/snap/bin/` and `/var/lib/flatpak/exports/bin/`.*
-
-</details>
-
-<details>
-<summary><b>🏹 Arch Linux & Manjaro</b></summary>
-
-```bash
-# Google Chrome (AUR) or Chromium (official repo)
-google-chrome-stable \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chrome-cdp" &
-# or
-chromium \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chromium-cdp" &
-```
-
-</details>
-
-<details>
-<summary><b>🏔️ Alpine Linux (musl libc / Docker)</b></summary>
-
-```bash
-# Install Chromium
-apk add chromium
-
-# Launch with container-safe flags
-chromium-browser \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chromium-cdp" \
-  --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox &
-```
-
-</details>
-
-<details>
-<summary><b>🦾 Linux ARM64 (Raspberry Pi, Asahi Linux, Ampere Cloud VMs)</b></summary>
-
-Official Google Chrome `.deb`/`.rpm` is x86_64 only. On ARM64 Linux, ConvoLink automatically prioritizes native Chromium:
-
-```bash
-# Install native ARM64 Chromium
-sudo apt install chromium-browser # (Debian/Ubuntu)
-# or: sudo dnf install chromium     # (Fedora)
-
-chromium-browser \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chromium-cdp" &
-```
-
-</details>
-
-<details>
-<summary><b>🍎 macOS (Apple Silicon M1/M2/M3/M4 & Intel)</b></summary>
-
-```bash
-# Launch Google Chrome with remote debugging
-"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/Library/Application Support/ConvoLink/Chrome-CDP" &
-
-# Or launch Brave
-"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser" \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/Library/Application Support/ConvoLink/Brave-CDP" &
-
-# Or launch Microsoft Edge
-"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/Library/Application Support/ConvoLink/Edge-CDP" &
-```
-
-</details>
-
-<details>
-<summary><b>🪟 Windows Native (PowerShell / Command Prompt)</b></summary>
-
-```powershell
-# Launch Google Chrome with an isolated CDP profile
-$profilePath = Join-Path $env:LOCALAPPDATA "ConvoLink\Chrome-CDP"
-Start-Process "chrome.exe" -ArgumentList `
-  "--remote-debugging-port=9222", `
-  "--user-data-dir=`"$profilePath`""
-
-# Or use ConvoLink debug probe
-powershell -File .\scripts\convo-debug.ps1
-```
-
-</details>
-
-<details>
-<summary><b>🌉 Windows Subsystem for Linux (WSL2) Cross-Boundary Bridging</b></summary>
-
-ConvoLink running inside WSL2 connects directly to your Windows host Chrome session!
-
-1. **On Windows Host:** Launch Chrome with remote debugging:
-
-   ```powershell
-   $profilePath = Join-Path $env:LOCALAPPDATA "ConvoLink\Chrome-CDP"
-   Start-Process "chrome.exe" -ArgumentList `
-     "--remote-debugging-port=9222", `
-     "--user-data-dir=`"$profilePath`""
-   ```
-
-2. **On Windows Host (One-Time Setup):** Allow port 9222 across the WSL2 vEthernet adapter in Administrator PowerShell:
-
-   ```powershell
-   # 1-Click setup via ConvoLink helper
-   powershell -File .\scripts\convo-debug.ps1 -ConfigureWslBridge
-
-   # Or manually:
-   netsh interface portproxy add v4tov4 listenport=9222 listenaddress=0.0.0.0 connectport=9222 connectaddress=127.0.0.1
-   New-NetFirewallRule -DisplayName "WSL Chrome CDP" -Direction Inbound -Protocol TCP -LocalPort 9222 -Action Allow
-   ```
-
-3. **Inside WSL2:** ConvoLink automatically probes `127.0.0.1` and falls back to your Windows default gateway (`ip route show default`):
-
-   ```bash
-   convo doctor
-   ```
-
-</details>
-
-<details>
-<summary><b>☁️ Cloud MicroVMs & Headless CI/CD Containers</b></summary>
-
-For CI or a headless container, use an isolated data directory and the container-safe flags:
-
-```bash
-google-chrome \
-  --remote-debugging-port=9222 \
-  --user-data-dir="$HOME/.config/convolink/profiles/chrome-cdp" \
-  --headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox &
-
-convo doctor
-```
-
-</details>
-
-**Dedicated persistent AI profile:** To keep a separate automation profile and its logins across reboots, launch Chrome with a dedicated user data directory:
+Use this path for automation, headless runs, or CI with an isolated `--user-data-dir` (Chrome 136+ ignores `--remote-debugging-port=9222` on the default profile). ConvoLink refuses CDP against your everyday default profile to protect personal logins.
 
 ```bash
 google-chrome \
   --remote-debugging-port=9222 \
   --user-data-dir="$HOME/.config/convolink/profiles/ai-profile" &
 ```
+
+<details>
+<summary><b>OS-specific CDP launch commands (Linux distros, macOS, Windows, WSL2, Docker)</b></summary>
+
+- **Linux (`google-chrome` / `chromium` / ARM64):** pass `--remote-debugging-port=9222 --user-data-dir="$HOME/.config/convolink/profiles/chrome-cdp"`. Snap/Flatpak binaries under `/snap/bin/` and `/var/lib/flatpak/exports/bin/` are auto-discovered.
+- **macOS:** `"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --remote-debugging-port=9222 --user-data-dir="$HOME/Library/Application Support/ConvoLink/Chrome-CDP" &`
+- **Windows (PowerShell):** `powershell -File .\scripts\convo-debug.ps1` (or pass `--remote-debugging-port=9222 --user-data-dir="$env:LOCALAPPDATA\ConvoLink\Chrome-CDP"`).
+- **WSL2:** Run `powershell -File .\scripts\convo-debug.ps1 -ConfigureWslBridge` on Windows host; ConvoLink auto-probes `127.0.0.1` and the Windows gateway.
+- **Docker / Headless CI:** Add `--headless=new --disable-gpu --disable-dev-shm-usage --no-sandbox`. See the full [Linux & Browser Setup Guide](https://0xtanzim.github.io/convolink/getting-started/linux-setup/).
+
+</details>
 
 #### Choose a transport
 
@@ -457,12 +292,12 @@ Example result for a Chromium CDP connection:
   • [GEMINI] Cloud Deployment Strategy - Gemini (TargetId: 837BDC...) ✅ READY
 ```
 
-### 4. Ask your first question
+### 4. Start your first sticky mentor discussion
 
 Once `convo doctor` finds a ready tab, send a prompt from your terminal:
 
 ```bash
-convo ask --platform chatgpt "Explain the architecture of this project."
+convo discuss --stream "Explain the architecture of this project."
 ```
 
 ---
@@ -495,43 +330,42 @@ Chrome requires `--user-data-dir` to point to a non-default directory. [Chrome f
 
 ## The four core workflows
 
-### 1. Bring architectural context into implementation
+### 1. Restore workspace grounding (`convo context`)
 
-Query the upstream conversation for specifications and state invariants:
-
-```bash
-convo ask --platform claude \
-  "We are ready to implement Milestone 2. Provide the transition table, invariant list, and error codes we decided on during research."
-```
-
-### 2. Resolve questions and report progress
-
-Sync local agent findings and resolve technical forks directly with the upstream architect:
+Recover settled decisions, `Last Goal`, and active cross-platform thread pointers immediately at session start or after context compaction:
 
 ```bash
-convo ask --platform chatgpt \
-  "Milestone 1 is complete. During implementation of the lock service, we noticed potential contention under high write volume. Should we invalidate stale leases immediately or let the 180s TTL expire?"
+convo context --compact --if-active
 ```
 
-### 3. Compare models and arbitrate (`convo compare`)
+### 2. Sticky mentor discussion & 2-strike debugging (`convo discuss`)
 
-Broadcast proposals across multiple models in parallel with Stage 2 Technical Arbiter synthesis:
+Continue a sticky workspace thread with git diff and line-sliced source context attached read-only, streaming real-time deltas:
+
+```bash
+convo discuss --mode debug --diff --files src/core/services/lock.service.ts:1-80 \
+  "Lock leases expire during long streams. Should we renew heartbeats or shorten the turn TTL?" --stream
+```
+
+### 3. Cross-platform handoff & pre-delivery review
+
+Hop cleanly between frontier models (`chatgpt -> deepseek -> claude`) without leaking tab handles or losing context, and run pre-delivery reviews returning read-only `snippets[]` (`targetExists`) and `citations[]`:
+
+```bash
+convo discuss -p claude --review --files src/adapters/browsers/extension-bridge.adapter.ts:1-120
+```
+
+### 4. Compare models and arbitrate (`convo compare`)
+
+Broadcast proposals across multiple models in parallel with live web search and Stage 2 Technical Arbiter synthesis:
 
 ```bash
 convo compare \
-  "Evaluate trade-offs between distributed SQLite (Litestream/LiteFS) vs PostgreSQL for a multi-tenant event ledger. Identify single points of failure." \
+  "Compare MV3 passive MutationObserver streaming vs CDP Fetch interception for background browser tabs." \
   --platforms chatgpt,claude,deepseek,gemini \
+  --search \
   --arbitrate \
-  --arbiter deepseek \
-  --out-dir ./comparison-results
-```
-
-### 4. Search past decisions (`convo search`)
-
-Search through workspace sessions, thread bookmarks, and `.convo/CONTEXT.md` briefs:
-
-```bash
-convo search "JWT refresh token rotation invariants" --limit 5
+  --arbiter claude
 ```
 
 ---
@@ -582,11 +416,10 @@ idle shutdown time.
 | **Google Antigravity** | `~/.gemini/config/mcp_config.json`<br/>*(or `.agents/mcp_config.json`)* | Side Panel > `...` > **MCP Servers** |
 | **OpenAI Codex** | `~/.codex/config.toml` | `codex mcp add convolink -- bunx -y convolink@latest mcp` |
 | **Anthropic Claude Code** | `.claude/mcp.json` | `claude mcp add convolink -- bunx -y convolink@latest mcp` |
+| **OpenCode** | `.opencode/opencode.json` | `convo skill install --harness opencode --with-hooks` |
 | **Cursor IDE** | `.cursor/mcp.json`<br/>*(or `~/.cursor/mcp.json`)* | Settings > Features > **MCP** |
-| **Devin Desktop / Windsurf** | `~/.config/devin/mcp_config.json`<br/>*(or `.devin/mcp_config.json`)* | Cascade Menu > **Open MCP config file** |
 | **Cline / Roo Code** | Extension Global Storage | Extension Header > **MCP Servers** tab |
-| **CommandCode / OpenCode** | `.mcp/config.json` | Project Root Configuration |
-| **Aider & Shell Agents** | Native CLI Subshell | `convo ask` / `convo search` piped into prompts |
+| **Aider & Shell Agents** | Native CLI Subshell | `convo discuss` / `convo context --compact` |
 
 For complete, client-specific steps and schemas, see the
 [AI coding harnesses guide](https://0xtanzim.github.io/convolink/integrations/ai-harnesses/)
@@ -631,7 +464,6 @@ convo skill list
 | **OpenCode** | `.opencode/skills/convolink/SKILL.md` | Standard `SKILL.md` + references |
 | **Codex** | `.codex/skills/convolink/SKILL.md` | Standard `SKILL.md` + references |
 | **Cursor** | `.cursor/rules/convolink.mdc` | MDC Rule format |
-| **Windsurf** | `.windsurfrules` | Context Rules format |
 
 - **Direct Raw Skill URL:** [`https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/SKILL.md`](https://raw.githubusercontent.com/0xTanzim/convolink/main/skills/convolink/SKILL.md)
 - **Full Skill Package & References:** [GitHub `skills/convolink/`](https://github.com/0xTanzim/convolink/tree/main/skills/convolink)
@@ -658,26 +490,34 @@ ConvoLink provides a **CLI-first command suite** for terminal workflows and a **
 
 | # | Command | Primary Usage | Functional Purpose |
 | :- | :--- | :--- | :--- |
-| **1** | `doctor` | `convo doctor [--json]` | Inspect bridge latency, open AI tabs, workflow config, selector health, and host diagnostics. |
-| **2** | `list` | `convo list` | Discover and enumerate all active browser tabs on supported AI platforms. |
-| **3** | `ask` | `convo ask "<prompt>" [--files] [--mode] [--tier]` | Submit prompt to an AI tab, stream reply, and return read-only `snippets[]` & `citations[]`. |
-| **4** | `compare` | `convo compare "<prompt>" [--search] [--arbitrate]` | Broadcast task across multiple models in parallel with MARCH-style Stage 2 Arbiter synthesis. |
-| **5** | `tab new` | `convo tab new <platform\|url>` | Spawn a clean background tab for an AI platform (e.g. `chatgpt`) or URL. |
-| **6** | `tab close` | `convo tab close <targetId>` | Non-destructively terminate an owned idle tab without affecting the browser. |
-| **7** | `back` | `convo back [targetId]` | Navigate active browser tab backward in browser session history. |
-| **8** | `undo` | `convo undo [targetId]` | Recover from an accidental chat reset by rolling back to previous checkpoint URL. |
-| **9** | `history` | `convo history [targetId]` | Inspect timestamped session checkpoints and thread navigation history. |
-| **10** | `resume` | `convo resume <threadId>` | Re-open a bookmarked thread URL from `.convo/session.json` / bookmarks in the browser. |
+| **1** | `discuss` | `convo discuss "<prompt>" [--mode] [--diff] [--files] [--stream] [--cadence]` | Sticky mentor thread with cross-tab handover, anti-amnesia grounding, and scoped `.convo/sessions/`. |
+| **2** | `context` | `convo context [--compact] [--if-active] [--session]` | Print distilled `<200`-token compact workspace invariants, `Last Goal`, and active thread pointers. |
+| **3** | `ask` | `convo ask "<prompt>" [--files] [--mode] [--tier] [--cadence] [--clean-slate]` | Submit prompt to a specific AI tab, stream reply, and return read-only `snippets[]` & `citations[]`. |
+| **4** | `compare` | `convo compare "<prompt>" [--search] [--research] [--arbitrate] [--tier]` | Broadcast task across multiple models in parallel with Stage 2 Arbiter synthesis. |
+| **5** | `init / use` | `convo init [--auto] [--json]` · `convo use <idx>` | Inspect live Auth Readiness Matrix and bind workspace browser/platforms in 1 step. |
+| **6** | `doctor` | `convo doctor [--fix] [--json]` | Diagnose extension pairing, native host, open AI tabs, safety cooldowns, workflow config, and locks. |
+| **7** | `list` | `convo list [--json]` | Discover and enumerate all active browser tabs on supported AI platforms. |
+| **8** | `tab` | `convo tab <new\|close\|back> <target>` | Spawn a clean background tab, navigate back, or safely close an owned idle tab. |
+| **9** | `resume` | `convo resume <threadId>` | Re-open a bookmarked thread URL from `.convo/sessions/` or bookmarks in the browser. |
+| **10** | `search` | `convo search <query> [--limit]` | Search thread bookmarks and `.convo/CONTEXT.md` briefs. |
 | **11** | `export` | `convo export <threadId> [--format]` | Export live browser conversation as Markdown or structured JSON. |
-| **12** | `search` | `convo search <query> [--limit]` | Search thread bookmarks and `.convo/CONTEXT.md` briefs. |
-| **13** | `discuss` | `convo discuss "<prompt>" [--session] [--diff] [--files] [--stream]` | Sticky mentor thread with cross-tab handover, anti-amnesia grounding, and scoped `.convo/sessions/`. |
-| **14** | `context` | `convo context [--compact] [--if-active] [--session]` | Print distilled `<600`-token workspace invariants, `Last Goal`, and active thread pointers. |
-| **15** | `ext` | `convo ext <pair\|status\|reload\|safety-reset\|install-host\|install-firefox>` | Manage Companion Extension, hot-reload, safety cooldown reset, and cross-platform `convo-host`. |
-| **16** | `clean` | `convo clean` | Self-heal by terminating orphan ghost browser processes and stale mutex locks. |
-| **17** | `init / use` | `convo init [--auto] [--json]` · `convo use <idx>` | Inspect live Auth Readiness Matrix and bind workspace browser/platforms in 1 step. |
-| **18** | `skill` | `convo skill install --harness <name\|all> [--with-hooks]` | Install `SKILL.md` and compaction-recovery hooks across coding agent harnesses. |
-| **19** | `daemon` | `convo daemon [status\|start\|stop\|restart]` | Manage the background bridge daemon that owns port 9224. |
+| **12** | `history / undo` | `convo history [targetId]` · `convo undo [targetId]` | Inspect timestamped session checkpoints or roll back an accidental chat reset. |
+| **13** | `ext` | `convo ext <pair\|status\|reload\|safety-reset\|install-host\|install-firefox>` | Manage Companion Extension, hot-reload, safety cooldown reset, and Rust `convo-host`. |
+| **14** | `skill` | `convo skill install --harness <name\|all> [--with-hooks]` | Install `SKILL.md` and compaction-recovery hooks across coding agent harnesses. |
+| **15** | `daemon` | `convo daemon [status\|start\|stop\|restart]` | Manage the background bridge daemon that owns port 9224. |
+| **16** | `clean` | `convo clean [--json]` | Self-heal by terminating orphan ghost browser processes and stale mutex locks. |
 | **+** | `mcp` | `convo mcp` | Launch Lean 3-Tool Model Context Protocol (`2026-07-28`, `Tasks` + `oneOf` schemas) stdio server. |
+
+<details>
+<summary><b>Key v2.0.0-alpha.1 flags & safety options</b></summary>
+
+- `--mode <research|critique|architect|debug|review>` — Inject cognitive prompt framing and output structure.
+- `--tier <fast|standard|deep>` / `--think` / `--search` / `--research` — Toggle reasoning, live web search, and Deep Research controls per platform.
+- `--cadence <human|fast>` — Enforce randomized human-like pacing (`human` default) or fast mode; protected by `PlatformSafetyGovernor`.
+- `--clean-slate` / `--if-active` — Bypass prior workspace grounding on `--new` (`--clean-slate`), or exit `0` quietly when no active session exists (`--if-active`).
+- `--max-chars <N>` / `--fields <csv>` / `--schema` — Bound stdout tokens (spilling full text to `.convo/last-reply.md`), filter JSON keys, or dump machine grammar.
+
+</details>
 
 ---
 

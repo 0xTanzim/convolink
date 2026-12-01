@@ -10,12 +10,12 @@ This document represents the unified registry of architectural decisions governi
 Accepted (Revised Milestone 2)
 
 ### Context
-Browser automation tools evolve rapidly (`Playwright`, `agent-browser`, raw CDP WebSockets, W3C WebDriver BiDi). Initial prototypes evaluated Playwright's `connectOverCDP`. However, empirical benchmarking showed Playwright added 50MB of dependency bloat, external package overhead, and connection handshake delays under Bun.
+Browser automation tools evolve rapidly (`Playwright`, raw CDP WebSockets, W3C WebDriver BiDi, MV3 browser extensions). Initial prototypes evaluated Playwright's `connectOverCDP`. However, empirical benchmarking showed Playwright added 50MB of dependency bloat, external package overhead, and connection handshake delays under Bun.
 
 ### Decision
 1. Isolate all domain orchestration, locking, comparison, and policy logic inside `src/core/` with strictly zero browser or network imports (**The Zero-Import Isolation Law**).
-2. Define abstract interfaces in `src/core/ports/` (`BrowserPort`, `PlatformPort`, `ThreadStore`, `WorkspaceSinkPort`, `PolicyGatePort`).
-3. Make the zero-dependency native WebSocket CDP adapter (`RawCdpAdapter`) the primary transport, alongside W3C WebDriver BiDi (`FirefoxBidiAdapter`) and optional `AgentBrowserAdapter`.
+2. Define abstract interfaces in `src/core/ports/` (`BrowserPort`, `PlatformPort`, `ThreadStore`, `ContextCompilerPort`, `PolicyGatePort`).
+3. Support the Companion WebExtension (`ExtensionBridgeAdapter`), W3C WebDriver BiDi (`FirefoxBidiAdapter`), and zero-dependency native WebSocket CDP (`RawCdpAdapter`).
 4. Prune `playwright` entirely from `package.json` dependencies (DM-16 / F16).
 
 ### Consequences
@@ -71,13 +71,9 @@ Accepted
 Calling `browser.close()` on an attached CDP session terminates the user's personal browser window. Calling `page.bringToFront()` steals window focus from the developer's terminal or IDE during coding.
 
 ### Decision
-1. **Ban `browser.close()`:** Adapters must only sever their local WebSocket connection upon teardown.
-2. **Ban default `bringToFront()`:** Background execution uses CDP commands:
-   ```json
-   Emulation.setFocusEmulationEnabled({ "enabled": true })
-   Page.setWebLifecycleState({ "state": "active" })
-   ```
-3. `bringToFront()` is strictly permitted only when an interactive CAPTCHA or Cloudflare challenge requires human intervention.
+1. **Ban `browser.close()`:** Adapters must only sever their local WebSocket or extension bridge connection upon teardown.
+2. **Ban default `bringToFront()` and unconditional debugger wake:** Background execution defaults to `wakeMode: "none"` (MV3 `autoDiscardable: false` + `MutationObserver` passive push streaming). CDP focus emulation (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState: "active"`) is reserved for the CDP fallback transport or explicit opt-in.
+3. `bringToFront()` is strictly permitted only when an interactive CAPTCHA, Cloudflare challenge, or login gate requires human intervention.
 
 ### Consequences
 - The user's browser, tabs, logins, and cookies remain completely untouched.
@@ -85,17 +81,17 @@ Calling `browser.close()` on an attached CDP session terminates the user's perso
 
 ---
 
-## ADR-005: Symmetric Immutable SQLite Ledger & Deterministic Context Packets
+## ADR-005: Browser-Native Thread Grounding & Deterministic Context Packets
 
 ### Status
-Accepted (Revised Milestone 2)
+Accepted (Revised v2.0.0)
 
 ### Context
-Dumping full raw chat logs into coding agents exhausts context windows and burns tokens. Prior implementations only recorded assistant turns, dropping the initiating user prompt from the persistent ledger.
+Dumping full raw chat logs into coding agents exhausts context windows and burns tokens, while duplicating entire chat histories into a separate SQLite database introduces stale-state drift.
 
 ### Decision
-1. **Symmetric Ledger Recording:** Record user prompts at turn index N and assistant responses at turn index N+1 monotonically in `ThreadStore`.
-2. **Deterministic Context Compilation:** Compile threads into cache-stable `.convo/CONTEXT.md` packets with SHA-256 fingerprinting. If the packet hash matches the agent's cached hash, return `UNCHANGED` (0 token cost).
+1. **Browser Thread as Durable Source of Truth:** Live authenticated browser threads remain canonical; workspace state stores lightweight JSONL session pointers, thread bookmarks, and `.convo/sessions/<session>/CONTEXT.md` briefs.
+2. **Deterministic Context Compilation:** Compile workspace context into cache-stable `.convo/CONTEXT.md` packets (`convo context --compact`) with SHA-256 fingerprinting and quarantine guards for truncated or prompt-injection-flagged responses.
 
 ### Consequences
 - Durable, complete transcript reproduction.
@@ -138,7 +134,7 @@ The development workstation runs Fedora Linux with `$XDG_RUNTIME_DIR` mounted in
 ### Decision
 Centralize all environment and path resolutions in `src/core/env/host-env.ts`. On Linux:
 - Mutex locks reside in `$XDG_RUNTIME_DIR/convolink/` (RAM `tmpfs`, zero SSD wear, auto-cleaned on reboot).
-- Durable database resides in `$XDG_DATA_HOME/convolink/` (`~/.local/share/convolink/ledger.sqlite`).
+- Durable workspace/session metadata resides in `$XDG_DATA_HOME/convolink/` and per-repo `.convo/sessions/` (bookmarks, safety governor state, and `CONTEXT.md` briefs).
 - Provide automatic fallbacks for macOS (`~/Library/Application Support/convolink`) and Windows (`%LOCALAPPDATA%\convolink`).
 
 ### Consequences
@@ -163,23 +159,20 @@ Assigning `textarea.value = ...` fails to notify Vue/React internal state tracke
 
 ---
 
-## ADR-009: Background Tab Throttling Mitigation via CDP Focus Emulation
+## ADR-009: Background Tab Throttling Mitigation (MV3 Passive Default + CDP Fallback)
 
 ### Status
-Accepted
+Accepted (Revised v2.0.0-alpha.1)
 
 ### Context
-Chromium throttles background tabs aggressively, causing 100ms timers to drift beyond 700ms and freezing WebSocket/SSE streams.
+Chromium throttles background tabs aggressively, causing timers to drift. Attaching `chrome.debugger` unconditionally triggers anti-bot heuristics and UI infobars on consumer web AI sites.
 
 ### Decision
-Issue CDP commands prior to dispatch and during completion observation:
-```json
-Emulation.setFocusEmulationEnabled({ "enabled": true })
-Page.setWebLifecycleState({ "state": "active" })
-```
+1. **MV3 Passive Default (`wakeMode: "none"`):** Keep background tabs active using `chrome.tabs.update(tabId, { autoDiscardable: false })` and `MutationObserver` push streaming without attaching `chrome.debugger`.
+2. **CDP Fallback:** When running over `RawCdpAdapter`, issue `Emulation.setFocusEmulationEnabled` and `Page.setWebLifecycleState({ "state": "active" })` only on explicit CDP transport.
 
 ### Consequences
-- Background tabs run at full foreground CPU priority with real-time SSE stream processing.
+- Background tabs stream cleanly without debugger infobars or anti-bot friction on consumer accounts.
 
 ---
 
@@ -275,56 +268,54 @@ Multi-model comparisons often produce conflicting architectural recommendations.
 
 ---
 
-## ADR-015: Durable SQLite Turn Ledger via `bun:sqlite` with FTS5 Search
+## ADR-015: Bookmark & Session-Brief Search (`ThreadStore`)
 
 ### Status
-Accepted
+Accepted (Revised v2.0.0)
 
 ### Context
-Agents need historical context survival across terminal restarts and instant search over past architectural trade-offs.
+Agents need fast retrieval over past thread URLs, workspace briefs, and cross-session decisions without maintaining a heavy local SQLite database.
 
 ### Decision
-1. Implements `ThreadStore` backed by `bun:sqlite` with WAL mode and FTS5 full-text indexing.
-2. Store durable database at `$XDG_DATA_HOME/convolink/ledger.sqlite`.
-3. Expose `convo search <query>`, `convo export <threadId>`, and `convo resume <threadId>`.
+1. Implement `ThreadStore` over lightweight workspace/session metadata (`.convo/sessions/` and bookmarks).
+2. Expose `convo search <query>`, `convo export <threadId>`, `convo resume <threadId>`, and `convo context --compact`.
 
 ### Consequences
-- High-speed full-text search with BM25 relevance ranking.
-- Clean session resumption and markdown export.
+- Zero native SQLite runtime dependencies and zero stale local transcript drift.
 
 ---
 
-## ADR-016: Non-Blocking Model Context Protocol (MCP) Server
+## ADR-016: Non-Blocking Lean 3-Tool MCP Server (`2026-07-28`)
 
 ### Status
-Accepted (Revised Milestone 2)
+Accepted (Revised v2.0.0-alpha.1)
 
 ### Context
-Autonomous coding agents (Claude Desktop, Cursor, Antigravity) need native JSON-RPC 2.0 tool execution over `stdio`.
+Autonomous coding agents need native JSON-RPC 2.0 tool execution over `stdio` without bloating context windows with 8+ redundant tool definitions.
 
 ### Decision
-1. Implement standard JSON-RPC 2.0 stdio server in `src/entrypoints/mcp.server.ts`.
+1. Implement standard JSON-RPC 2.0 stdio server in `src/entrypoints/mcp.server.ts` supporting `2026-07-28` (`server/discover`, `io.modelcontextprotocol/tasks`, `oneOf` `outputSchema`, `convo://context/compact` resources).
 2. Return null for un-id'd notifications to comply with JSON-RPC specifications.
-3. Expose rich schemas for `convo_ask`, `convo_compare`, `convo_search`, `convo_export`, `convo_list_tabs`, `convo_tab_new`, `convo_tab_close`, and `convo_undo`.
-4. Return structured execution results with `writtenFiles`, `riskLabels`, and `redactedSecretsCount`.
+3. Expose the Lean 3-Tool surface: `convo_ask`, `convo_compare`, and `convo_context`.
+4. Return structured read-only results with `snippets[]` (`targetExists`), `citations[]`, `riskLabels`, and `redactedSecretsCount`—never writing repo files directly.
 
 ### Consequences
-- Seamless IDE agent integration with zero `stdio` deadlocks.
+- Seamless IDE agent integration with zero `stdio` deadlocks and minimal token overhead.
 
 ---
 
-## ADR-017: Multi-Profile Discovery, Zero-Ghost Browser Law, and Repository Profile Persistence
+## ADR-017: Multi-Profile Discovery, Zero-Ghost Browser Law, and Repository Config (`v2`)
 
 ### Status
 Accepted
 
 ### Context
-Starting in Google Chrome 136+, Chromium security mitigations block `--remote-debugging-port` against the default user-data directory to prevent malware from hijacking active browser profiles. Naive automation tools circumvent this by spawning Chrome with an ad-hoc `--user-data-dir`, creating an unauthenticated "ghost browser" with zero cookies, zero saved Google accounts, and zero active AI conversations. Furthermore, developers maintain multiple profiles (e.g. personal `personal@example.com` vs. dedicated AI profile `developer@example.com`), creating risks of cross-account data leakage or repetitive interactive prompts.
+Starting in Google Chrome 136+, Chromium security mitigations block `--remote-debugging-port` against the default user-data directory to prevent malware from hijacking active browser profiles. Naive automation tools circumvent this by spawning Chrome with an ad-hoc `--user-data-dir`, creating an unauthenticated "ghost browser" with zero cookies, zero saved Google accounts, and zero active AI conversations. Furthermore, developers maintain multiple profiles, creating risks of cross-account data leakage or repetitive interactive prompts.
 
 ### Decision
-1. **Zero-Ghost Browser Law:** ConvoLink will never spawn an empty, unauthenticated browser instance as its default connection strategy. It attaches exclusively to existing authenticated sessions or guides the user explicitly.
-2. **Multi-Profile Discovery Engine (`BrowserDiscoveryService`):** Parse `Local State` JSON files across Chrome, Chromium, Edge, and Brave to discover installed profile IDs, display names, and Google account emails without network requests.
-3. **Repository-Level Configuration (`.convo/config.json`):** Provide `ConfigService` to persist project-specific profile selections (`convo profile select <#index|email>`). Next CLI/MCP invocations in the project read `.convo/config.json` automatically with zero prompts.
+1. **Zero-Ghost Browser Law:** ConvoLink never spawns an empty, unauthenticated browser instance as its default connection strategy. It attaches exclusively to existing authenticated sessions or guides the user explicitly.
+2. **Multi-Profile Discovery & Readiness (`convo init`):** Inspect live Companion Extension bridges, Firefox/Zen BiDi profiles, and platform auth readiness without guessing.
+3. **Repository-Level Configuration (`.convo/config.json` v2):** Persist project-specific per-platform browser routes (`convo use <idx> [--chatgpt <idx>]`) and `workflow` defaults. Next CLI/MCP invocations read `.convo/config.json` automatically with zero prompts.
 4. **4-Tier Connection Engine:**
    - *Tier 1:* Dynamic ports via `DevToolsActivePort` (Chrome 144+ user-consented debugging `chrome://inspect/#remote-debugging`).
    - *Tier 2:* Standard configured CDP ports (9222, 9229, custom).

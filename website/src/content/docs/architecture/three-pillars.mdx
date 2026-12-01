@@ -10,27 +10,27 @@ ConvoLink is architected around **Three Core Pillars** connecting upstream web A
 ```mermaid
 flowchart TD
     subgraph P1 ["Pillar 1: The Context Bridge"]
-        Ledger["SQLite FTS5 Ledger (WAL)"]
-        Symmetric["Symmetric User + Assistant Capture"]
-        Search["convo search & export"]
+        Briefs[".convo/sessions/ & CONTEXT.md"]
+        Handover["Cross-Tab Handover & Compaction Recovery"]
+        Search["convo context, search & export"]
     end
 
     subgraph P2 ["Pillar 2: The Intelligence Bridge"]
-        Delegation["Asymmetric Intelligence Delegation"]
-        Compare["convo compare"]
+        Delegation["Sticky Mentor (convo discuss)"]
+        Compare["convo compare --search"]
         Arbiter["Technical Arbiter Synthesis"]
     end
 
     subgraph P3 ["Pillar 3: The Capability Bridge"]
-        Transports["Companion Extension · Firefox BiDi · CDP"]
-        Artifacts["ArtifactService (// filepath:)"]
-        Safety["PolicyGate & tmpfs Mutex"]
+        Transports["Companion MV3 · Firefox BiDi · CDP"]
+        Snippets["Read-Only snippets[] & citations[]"]
+        Safety["PlatformSafetyGovernor & tmpfs Mutex"]
     end
 
     Agent["Local CLI / MCP client"] --> P1
     Agent --> P2
     Agent --> P3
-    P1 --> Ledger
+    P1 --> Briefs
     P2 --> Transports
     P3 --> Agent
 ```

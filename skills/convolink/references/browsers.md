@@ -68,7 +68,7 @@ ConvoLink stores platform routes in `.convo/config.json` (`version: 2`) keyed cl
 
 ## 5. Extension & Tab Reliability Guarantees
 
-- **Zero Focus Theft:** `RawCdpAdapter` enables synthetic focus (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState: active`); Extension Bridge executes directly inside content scripts with Shadow DOM traversal (`shadow-dom.ts`). `bringToFront()` is used only for human CAPTCHA/login gates.
+- **Zero Focus Theft:** Extension Bridge defaults to `wakeMode: "none"` (MV3 `autoDiscardable: false` + `MutationObserver` passive push streaming) without attaching `chrome.debugger` or stealing OS focus; `RawCdpAdapter` enables synthetic focus (`Emulation.setFocusEmulationEnabled`, `Page.setWebLifecycleState: active`) only on explicit CDP transport. `bringToFront()` is used only for human CAPTCHA/login gates.
 - **Pre-Open Tab Recovery:** If an AI tab was already open before installing/reloading Companion v2, `router.ts` auto-injects `content-engine.js` on demand instead of failing with `Receiving end does not exist`.
 - **Real-Time Push Streaming:** `SUBMIT_AND_STREAM` pushes `STREAM_STATUS`, `STREAM_DELTA`, and `GENERATION_DONE` events immediately over the bridge WebSocket into `BridgeDaemon` / CLI `--stream` / MCP progress notifications.
 - **No Browser Kill:** `shutdown()` disconnects WebSocket clients without ever calling `browser.close()`.
