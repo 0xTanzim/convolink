@@ -54,11 +54,16 @@ export class ContextCompilerService implements ContextCompilerPort {
   }): ContextPacket {
     const activeInvariants = mergeUnique(
       params.prior?.activeInvariants,
-      extractBullets(params.turns, [/^invariant:/i, /^must\b/i, /^never\b/i, /^rule:/i]),
+      extractBullets(params.turns, [
+        /^invariant:/i, /^constraint:/i, /^must\b/i, /^never\b/i, /^rule:/i,
+      ]),
     );
     const settledDecisions = mergeUnique(
       params.prior?.settledDecisions,
-      extractBullets(params.turns, [/^decision:/i, /^decided:/i, /^use\b/i, /^chosen:/i]),
+      extractBullets(params.turns, [
+        /^decision:/i, /^decided:/i, /^use\b/i, /^chosen:/i, /^root cause:/i, /^verified\b/i, /^fix:/i,
+        /`[a-zA-Z0-9_./-]+\.[a-z]{1,4}(?::\d+)?`/,
+      ]),
     );
     const discardedApproaches = mergeUnique(
       params.prior?.discardedApproaches,
@@ -104,15 +109,23 @@ export class ContextCompilerService implements ContextCompilerPort {
         "",
       );
     }
-    const urls = [...new Set(
-      params.turns.flatMap((t) => Array.from(t.markdownContent.matchAll(/https?:\/\/[^\s)>\]]+/g)).map((m) => m[0])),
+    const domUrls = [...new Set(
+      params.turns.flatMap((t) => (t.citations ?? []).map((c) => c.url)).filter(Boolean),
     )].slice(0, 6);
+    const urls = domUrls.length > 0
+      ? domUrls
+      : [...new Set(
+          params.turns.flatMap((t) => Array.from(t.markdownContent.matchAll(/https?:\/\/[^\s)>\]]+/g)).map((m) => m[0])),
+        )].slice(0, 6);
     if (urls.length > 0) {
       lines.push("## Key Citations", ...urls.map((u) => `- ${u}`), "");
     }
     lines.push("## Immediate Directive", `- ${immediateDirective}`, "");
 
-    const markdownBody = lines.join("\n");
+    let markdownBody = lines.join("\n");
+    if (markdownBody.length > 2400) {
+      markdownBody = `${markdownBody.slice(0, 2360)}\n... [compact budget capped]`;
+    }
     const packetHash = createHash("sha256").update(markdownBody).digest("hex");
 
     return {

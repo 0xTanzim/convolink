@@ -1,5 +1,10 @@
 use std::env;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
+#[cfg(not(unix))]
+use std::net::TcpStream;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -9,14 +14,27 @@ use std::time::{Duration, Instant};
 const MAX_NATIVE_FRAME_BYTES: usize = 1024 * 1024;
 const HOT_SOCKET_COMMANDS: &[&str] = &["context", "list"];
 
+fn home_dir() -> PathBuf {
+    if let Ok(h) = env::var("HOME") {
+        if !h.is_empty() {
+            return PathBuf::from(h);
+        }
+    }
+    if let Ok(up) = env::var("USERPROFILE") {
+        if !up.is_empty() {
+            return PathBuf::from(up);
+        }
+    }
+    PathBuf::from("/tmp")
+}
+
 fn socket_path() -> PathBuf {
     if let Ok(runtime) = env::var("XDG_RUNTIME_DIR") {
         if !runtime.is_empty() {
             return PathBuf::from(runtime).join("convolink").join("bridge.sock");
         }
     }
-    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config").join("convolink").join("bridge.sock")
+    home_dir().join(".config").join("convolink").join("bridge.sock")
 }
 
 fn bridge_token_path() -> PathBuf {
@@ -25,8 +43,13 @@ fn bridge_token_path() -> PathBuf {
             return PathBuf::from(xdg).join("convolink").join("bridge-token.json");
         }
     }
-    let home = env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(home).join(".config").join("convolink").join("bridge-token.json")
+    #[cfg(windows)]
+    if let Ok(appdata) = env::var("APPDATA") {
+        if !appdata.is_empty() {
+            return PathBuf::from(appdata).join("convolink").join("bridge-token.json");
+        }
+    }
+    home_dir().join(".config").join("convolink").join("bridge-token.json")
 }
 
 fn read_bridge_token() -> Option<String> {
@@ -94,11 +117,18 @@ fn resolve_cli_entry() -> String {
         }
     }
     if let Ok(exe) = env::current_exe() {
-        for ancestor in exe.ancestors().skip(1).take(5) {
+        for ancestor in exe.ancestors().skip(1).take(6) {
             let candidate = ancestor.join("dist").join("cli.js");
             if candidate.exists() {
                 return candidate.display().to_string();
             }
+        }
+    }
+    let fallback_hint = home_dir().join(".convo").join("bin").join("cli-entry.txt");
+    if let Ok(hint) = std::fs::read_to_string(fallback_hint) {
+        let trimmed = hint.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
         }
     }
     "dist/cli.js".to_string()
@@ -151,8 +181,20 @@ fn extract_exit_code(json: &str) -> i32 {
     1
 }
 
+fn daemon_reachable(sock: &PathBuf) -> bool {
+    #[cfg(unix)]
+    {
+        UnixStream::connect(sock).is_ok()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = sock;
+        TcpStream::connect_timeout(&"127.0.0.1:9224".parse().unwrap(), Duration::from_millis(250)).is_ok()
+    }
+}
+
 fn ensure_daemon_socket(sock: &PathBuf) -> bool {
-    if UnixStream::connect(sock).is_ok() {
+    if daemon_reachable(sock) {
         return true;
     }
     let bun = env::var("CONVOLINK_BUN").unwrap_or_else(|_| "bun".to_string());
@@ -166,7 +208,7 @@ fn ensure_daemon_socket(sock: &PathBuf) -> bool {
 
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if UnixStream::connect(sock).is_ok() {
+        if daemon_reachable(sock) {
             return true;
         }
         thread::sleep(Duration::from_millis(50));
@@ -184,7 +226,7 @@ fn run_native_host() -> i32 {
     };
     let req_str = String::from_utf8_lossy(&req);
     let alive = if req_str.contains("\"status\"") {
-        UnixStream::connect(&sock).is_ok()
+        daemon_reachable(&sock)
     } else {
         ensure_daemon_socket(&sock)
     };
@@ -209,6 +251,12 @@ fn delegate_to_bun(args: &[String]) -> i32 {
     }
 }
 
+#[cfg(not(unix))]
+fn try_fast_socket_proxy(_cmd: &str, _args: &[String]) -> Option<i32> {
+    None
+}
+
+#[cfg(unix)]
 fn try_fast_socket_proxy(cmd: &str, args: &[String]) -> Option<i32> {
     if !is_hot_command(cmd) || args.iter().any(|a| a == "--help" || a == "-h" || a == "--json" || a == "-j") {
         return None;
@@ -256,7 +304,7 @@ fn main() {
     let is_browser_native_launch = first_arg
         .map(|a| a == "--native-host" || a.starts_with("chrome-extension://") || a.ends_with(".json"))
         .unwrap_or(true);
-    if first_arg == Some("--native-host") || (prog.ends_with("convo-host") && is_browser_native_launch) {
+    if first_arg == Some("--native-host") || ((prog.ends_with("convo-host") || prog.ends_with("convo-host.exe")) && is_browser_native_launch) {
         std::process::exit(run_native_host());
     }
 

@@ -121,7 +121,9 @@ export async function handleDoctor(
     transportOk: report.transportHealth.ok,
     ...(report.transportHealth.error ? { transportError: report.transportHealth.error } : {}),
   });
-  const supportedTabs = (report.tabs ?? []).filter((tab) => Boolean(tab.platformId ?? (tab as any).platform));
+  const supportedTabs = (report.tabs ?? []).filter((tab) =>
+    Boolean(tab.platformId ?? (tab as { readonly platform?: string }).platform),
+  );
   const structured = {
     ok: report.transportHealth.ok,
     configured: resolution.ok ? resolution.value : null,

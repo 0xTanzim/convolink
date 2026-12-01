@@ -6,6 +6,7 @@ import type { LockService } from "./lock.service.js";
 import type { ResponseParserService } from "./response-parser.service.js";
 import type { StateJournalService } from "./journal.service.js";
 import type { TabManagerService } from "./tab-manager.service.js";
+import type { PlatformSafetyGovernor, SafetyRestrictionCode } from "./platform-safety-governor.js";
 import { TabResolver } from "./tab-resolver.js";
 import { PlatformDriverNotFoundError } from "../errors/bridge-errors.js";
 import type { AskOptions, AskResult, DiscoveredTab } from "./orchestrator.types.js";
@@ -28,6 +29,7 @@ export interface AskPipelineDependencies {
   readonly fileSink?: WorkspaceSinkPort;
   readonly journalService?: StateJournalService;
   readonly threadStore?: ThreadStore;
+  readonly safetyGovernor?: PlatformSafetyGovernor;
   readonly listTabs: () => Promise<DiscoveredTab[]>;
 }
 
@@ -38,9 +40,13 @@ export class AskPipelineService {
     const debug = (msg: string) => {
       if (process.env.CONVOLINK_DEBUG === "1") process.stderr.write(`[ask] ${msg}\n`);
     };
+    const cadence = options.cadence ?? (process.env.NODE_ENV === "test" ? "fast" : "human");
+    if (options.platform) {
+      await this.deps.safetyGovernor?.beforeRequest(options.platform, { creatingThread: Boolean(options.newChat || options.openTab), cadence });
+    }
     debug("start");
     const tabs = await this.deps.listTabs();
-    const targetTab = await this.deps.tabManager.resolveOrAutoOpenTab(options, tabs);
+    const targetTab = await this.deps.tabManager.resolveOrAutoOpenTab({ ...options, adoptIdleHome: true }, tabs);
     debug(`tab ${targetTab.targetId}`);
 
     const driver = TabResolver.findDriver(targetTab.url, this.deps.drivers);
@@ -89,6 +95,7 @@ export class AskPipelineService {
           debug("submitting");
           let currentTurn: import("../ports/platform.port.js").ConversationTurn | undefined;
           let elapsedMs = 0;
+          let wasTruncated = false;
           const timeoutMs = options.timeoutMs ?? 300_000;
 
           if (this.deps.browser.submitAndStream && !options.files?.length) {
@@ -107,32 +114,18 @@ export class AskPipelineService {
                 options.onSubmitted?.();
               };
               const streamed = await this.deps.browser.submitAndStream(sessionHandle, {
-                platform: driver.id,
-                prompt: sanitized.cleanText,
-                timeoutMs,
-                prevTurnCount: prevTurns.length,
-                prevLastHash: lastAssistant?.contentHash ?? "",
+                platform: driver.id, prompt: sanitized.cleanText, timeoutMs, cadence,
+                prevTurnCount: prevTurns.length, prevLastHash: lastAssistant?.contentHash ?? "",
                 onPhase: (phase) => {
                   if (phase === "submitted" || phase === "thinking" || phase === "streaming") notifySubmitted();
-                  options.progress?.report({
-                    stage: phase === "thinking" || phase === "streaming" ? "generating" : "submitted",
-                    elapsedMs: Date.now() - startedAt,
-                    ...(platform ? { platform } : {}),
-                  });
+                  options.progress?.report({ stage: phase === "thinking" || phase === "streaming" ? "generating" : "submitted", elapsedMs: Date.now() - startedAt, ...(platform ? { platform } : {}) });
                 },
-                onDelta: (delta) => {
-                  options.progress?.onDelta?.(delta);
-                },
+                onDelta: (delta) => options.progress?.onDelta?.(delta),
               });
               notifySubmitted();
               elapsedMs = Date.now() - startedAt;
-              currentTurn = {
-                turnIndex: streamed.turnCount,
-                role: "assistant",
-                markdownContent: streamed.answerMarkdown,
-                codeBlocks: streamed.codeBlocks,
-                contentHash: streamed.turnHash,
-              };
+              wasTruncated = Boolean(streamed.truncated);
+              currentTurn = { turnIndex: streamed.turnCount, role: "assistant", markdownContent: streamed.answerMarkdown, codeBlocks: streamed.codeBlocks, contentHash: streamed.turnHash };
               if (options.autoContinue !== false) {
                 currentTurn = await autoContinueTurn(this.deps, sessionHandle, driver, currentTurn, timeoutMs, lockHandle);
               }
@@ -173,15 +166,15 @@ export class AskPipelineService {
           });
 
           await persistTurns(this.deps.threadStore, resolvedTab, sanitized.cleanText, currentTurn);
+          await this.deps.safetyGovernor?.recordSuccess(driver.id, { createdThread: Boolean(targetTab.isNewlyCreated || options.newChat) });
 
           return {
-            tab: resolvedTab,
-            turn: currentTurn,
-            elapsedMs,
+            tab: resolvedTab, turn: currentTurn, elapsedMs,
             riskLabels: this.deps.policyGate.classifyInboundResponse(currentTurn.markdownContent),
             redactedSecretsCount: sanitized.redactedCount,
             ...(parsedExtras.snippets.length > 0 ? { snippets: parsedExtras.snippets } : {}),
             ...(parsedExtras.mermaidBlocks.length > 0 ? { mermaidBlocks: parsedExtras.mermaidBlocks } : {}),
+            ...(wasTruncated ? { truncated: true } : {}),
             canvasDocument,
           };
         } finally {
@@ -189,7 +182,10 @@ export class AskPipelineService {
         }
       });
     } catch (err) {
-      if (targetTab.isNewlyCreated) {
+      const code = (err as { code?: string } | null)?.code;
+      if (code === "account-restricted" || code === "challenge-detected" || code === "rate-limited") {
+        await this.deps.safetyGovernor?.recordRestriction(driver.id, code as SafetyRestrictionCode, (err as Error).message);
+      } else if (targetTab.isNewlyCreated) {
         await this.deps.tabManager.closeTab(targetTab.targetId).catch(() => {});
       }
       throw err;

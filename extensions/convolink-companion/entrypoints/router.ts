@@ -107,6 +107,7 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
           timeoutMs: message.timeoutMs,
           prevTurnCount: message.prevTurnCount,
           prevLastHash: message.prevLastHash,
+          ...(message.cadence ? { cadence: message.cadence } : {}),
           files: message.files,
         });
         ctx.sendResult(id, res);
@@ -341,8 +342,14 @@ export async function handleCommand(message: JsonRecord & { id: number; type: st
       }
 
       case "WAKE_BACKGROUND_TAB": {
-        await wakeBackgroundTabCdp(api, targetId);
-        ctx.sendResult(id, { ok: true, mode: "cdp-zero-focus" });
+        const wakeMode = message.wakeMode === "cdp" ? "cdp" : "none";
+        if (wakeMode === "cdp") {
+          await wakeBackgroundTabCdp(api, targetId);
+          ctx.sendResult(id, { ok: true, mode: "cdp-zero-focus" });
+          return;
+        }
+        await api.tabs.update(targetId, { autoDiscardable: false } as never).catch(() => undefined);
+        ctx.sendResult(id, { ok: true, mode: "mv3-passive" });
         return;
       }
 

@@ -308,8 +308,11 @@ export class McpServer {
   }
 
   public async shutdown(): Promise<void> {
-    if (typeof (this.resolvedOrchestrator as any)?.shutdown === "function") {
-      await (this.resolvedOrchestrator as any).shutdown().catch(() => {});
+    const withShutdown = this.resolvedOrchestrator as { shutdown?: () => Promise<void> } | null;
+    if (typeof withShutdown?.shutdown === "function") {
+      await withShutdown.shutdown().catch((err) => {
+        if (process.env.CONVOLINK_DEBUG === "1") process.stderr.write(`[mcp] shutdown warning: ${String(err)}\n`);
+      });
     }
   }
 

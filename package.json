@@ -38,6 +38,9 @@
   },
   "files": [
     "dist",
+    "native/bin",
+    "native/convo-host/Cargo.toml",
+    "native/convo-host/src",
     "skills",
     "llms.txt",
     "llms-full.txt",
@@ -65,9 +68,11 @@
     "bridge": "bun run bin/convolink.ts",
     "build": "bun run scripts/build-dist.ts",
     "build:dist": "bun run scripts/build-dist.ts",
+    "build:native": "bun run scripts/build-native.ts",
     "build:extension": "bun run scripts/build-extension.ts",
     "build:docs": "bun run --cwd website build",
     "prepublishOnly": "bun run build:dist",
+    "release:prepare": "bun run typecheck && bun run build:dist && bun run build:native",
     "release": "bun run scripts/release.ts",
     "typecheck": "tsc --noEmit"
   },

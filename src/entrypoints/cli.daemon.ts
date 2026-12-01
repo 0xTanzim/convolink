@@ -19,8 +19,8 @@ export interface DaemonCliOptions {
 function tryAcquireSpawnLock(spawnLockPath: string): number | null {
   try {
     return fs.openSync(spawnLockPath, "wx");
-  } catch (err: any) {
-    if (err?.code === "EEXIST") {
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException)?.code === "EEXIST") {
       try {
         const raw = fs.readFileSync(spawnLockPath, "utf8");
         const parsed = JSON.parse(raw);

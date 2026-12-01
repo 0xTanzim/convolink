@@ -1,11 +1,28 @@
 import type { PlatformSelectors } from "../platforms.js";
 import { deepQuerySelector } from "./shadow-dom.js";
 
-export type AuthStatus = "authenticated" | "logged_out" | "challenge" | "unknown";
+export type AuthStatus = "authenticated" | "logged_out" | "challenge" | "restricted" | "rate_limited" | "unknown";
 
 export function probeAuthStatus(selectors: PlatformSelectors): AuthStatus {
   const url = location.href.toLowerCase();
   const bodyText = (document.body?.innerText || "").toLowerCase();
+
+  if (
+    bodyText.includes("account has been suspended") ||
+    bodyText.includes("violation of user policies") ||
+    bodyText.includes("account has been disabled") ||
+    bodyText.includes("your account is suspended")
+  ) {
+    return "restricted";
+  }
+
+  if (
+    bodyText.includes("too many requests") ||
+    bodyText.includes("unusual activity") ||
+    bodyText.includes("rate limit exceeded")
+  ) {
+    return "rate_limited";
+  }
 
   if (
     url.includes("challenges.cloudflare") ||

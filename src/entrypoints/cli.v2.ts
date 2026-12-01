@@ -195,11 +195,49 @@ export async function handleContext(args: string[], workDir = process.cwd()): Pr
   }
 
   const session = await svc.getSession(sessionArg, workDir);
-  const contextPath = path.join(workDir, ".convo", "CONTEXT.md");
+  const resolvedName = session?.sessionName ?? sessionArg;
+  const scopedPath = resolvedName ? path.join(workDir, ".convo", "sessions", resolvedName.replace(/[^a-zA-Z0-9._-]/g, "_"), "CONTEXT.md") : "";
+  const contextPath = scopedPath && fs.existsSync(scopedPath) ? scopedPath : path.join(workDir, ".convo", "CONTEXT.md");
   const brief = fs.existsSync(contextPath) ? fs.readFileSync(contextPath, "utf8") : "";
   if (json) printJson(successEnvelope("context", { session, brief }));
   else console.log(brief || (await svc.buildCompactContext(workDir, sessionArg)));
   return 0;
+}
+
+const DISCUSS_VALUE_FLAGS = new Set([
+  "--session", "--files", "--platform", "-p", "--format",
+  "--max-chars", "--fields", "--mode", "--tier", "--timeout",
+  "--target", "--cadence",
+]);
+
+export function parseDiscussFlags(args: readonly string[]): {
+  readonly prompt: string;
+  readonly timeoutMs?: number;
+  readonly cadence?: "human" | "fast";
+  readonly targetId?: string;
+} {
+  const promptParts: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i]!;
+    if (token.startsWith("-")) {
+      const eqIdx = token.indexOf("=");
+      const flagName = eqIdx !== -1 ? token.slice(0, eqIdx) : token;
+      if (eqIdx === -1 && DISCUSS_VALUE_FLAGS.has(flagName)) i++;
+      continue;
+    }
+    promptParts.push(token);
+  }
+  const timeoutRaw = flagVal(args, "--timeout");
+  const timeoutMs = timeoutRaw && Number(timeoutRaw) > 0 ? Number(timeoutRaw) : undefined;
+  const cadenceRaw = flagVal(args, "--cadence");
+  const cadence = cadenceRaw === "fast" || cadenceRaw === "human" ? cadenceRaw : undefined;
+  const targetId = flagVal(args, "--target");
+  return {
+    prompt: promptParts.join(" ").trim(),
+    ...(timeoutMs ? { timeoutMs } : {}),
+    ...(cadence ? { cadence } : {}),
+    ...(targetId ? { targetId } : {}),
+  };
 }
 
 export async function handleDiscuss(container: Container, args: string[]): Promise<number> {
@@ -227,13 +265,10 @@ export async function handleDiscuss(container: Container, args: string[]): Promi
   const fieldsCsv = flagVal(args, "--fields");
   const outputMode = resolveOutputMode(args);
   const platformArg = (flagVal(args, "--platform") ?? flagVal(args, "-p")) as PlatformId | undefined;
-  const promptParts = args.filter((a, i) => {
-    if (a.startsWith("-")) return false;
-    const prev = args[i - 1];
-    return prev !== "--session" && prev !== "--files" && prev !== "--platform" && prev !== "-p" && prev !== "--format" && prev !== "--max-chars" && prev !== "--fields" && prev !== "--mode" && prev !== "--tier";
-  });
+  const parsedFlags = parseDiscussFlags(args);
+  const cadenceFlag = args.includes("--fast") ? "fast" : parsedFlags.cadence;
 
-  let prompt = promptParts.join(" ").trim();
+  let prompt = parsedFlags.prompt;
   if (!prompt) {
     const piped = await readStdin();
     if (piped) prompt = piped;
@@ -326,11 +361,13 @@ export async function handleDiscuss(container: Container, args: string[]): Promi
             prompt: fullPrompt,
             platform,
             ...(Object.keys(toggles).length > 0 ? { toggles } : {}),
-            ...(continuity.targetId ? { targetId: continuity.targetId } : {}),
+            ...(parsedFlags.targetId || continuity.targetId ? { targetId: parsedFlags.targetId ?? continuity.targetId } : {}),
+            ...(parsedFlags.timeoutMs ? { timeoutMs: parsedFlags.timeoutMs } : {}),
+            ...(cadenceFlag ? { cadence: cadenceFlag } : {}),
             ...(parsedThread?.ok ? { thread: parsedThread.target } : {}),
             newChat: isNew && !continuity.targetId,
           },
-          300_000,
+          parsedFlags.timeoutMs ?? 300_000,
           {
             stream,
             cwd: process.cwd(),
@@ -356,7 +393,9 @@ export async function handleDiscuss(container: Container, args: string[]): Promi
         prompt: fullPrompt,
         platform,
         ...(Object.keys(toggles).length > 0 ? { toggles } : {}),
-        ...(continuity.targetId ? { targetId: continuity.targetId } : {}),
+        ...(parsedFlags.targetId || continuity.targetId ? { targetId: parsedFlags.targetId ?? continuity.targetId } : {}),
+        ...(parsedFlags.timeoutMs ? { timeoutMs: parsedFlags.timeoutMs } : {}),
+        ...(cadenceFlag ? { cadence: cadenceFlag } : {}),
         ...(parsedThread?.ok ? { thread: parsedThread.target } : {}),
         newChat: isNew && !continuity.targetId,
         progress: stream
@@ -383,6 +422,8 @@ export async function handleDiscuss(container: Container, args: string[]): Promi
       answer: res.turn.markdownContent,
       codeBlocks: res.turn.codeBlocks,
       turnHash: res.turn.contentHash,
+      riskLabels: res.riskLabels,
+      ...(res.truncated ? { truncated: true } : {}),
       ...(continuity.preservePrimaryActive ? { preserveActiveSession: true } : {}),
     });
 
@@ -398,7 +439,7 @@ export async function handleDiscuss(container: Container, args: string[]): Promi
             turnHash: recorded.lastTurnHash,
             threadUrl: recorded.threadUrl,
           },
-          next_actions: [{ command: `convo discuss --session ${recorded.sessionName} "<follow-up>"`, description: "Continue this mentor thread" }],
+          next_actions: [{ command: `convo discuss --session ${sessionName} -p ${recorded.platform} "<follow-up>"`, description: "Continue this mentor thread" }],
         },
         fieldsCsv,
       );
@@ -436,7 +477,15 @@ function resolveRepoAsset(relPath: string): string {
 
 export async function handleInstallHost(): Promise<number> {
   const home = os.homedir();
-  const hostPath = resolveRepoAsset("native/convo-host/target/release/convo-host");
+  const { ensureNativeHostBinary, resolvePackageRoot } = await import("./native-host-resolver.js");
+  const pkgRoot = resolvePackageRoot(import.meta.dir);
+  const hostPath = await ensureNativeHostBinary({ packageRoot: pkgRoot, homeDir: home });
+  const cliEntry = path.join(pkgRoot, "dist", "cli.js");
+  if (fs.existsSync(cliEntry)) {
+    const binDir = path.join(home, ".convo", "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, "cli-entry.txt"), `${cliEntry}\n`, "utf8");
+  }
   const chromeManifest = {
     name: "com.convolink.bridge",
     description: "ConvoLink Native Messaging Host",
@@ -452,7 +501,7 @@ export async function handleInstallHost(): Promise<number> {
     allowed_extensions: ["companion@convolink.local"],
   };
 
-  const targets: Array<{ dir: string; body: unknown }> =
+  const targets: Array<{ dir: string; body: unknown; winRegKey?: string }> =
     process.platform === "linux"
       ? [
           { dir: path.join(home, ".config/google-chrome/NativeMessagingHosts"), body: chromeManifest },
@@ -473,14 +522,19 @@ export async function handleInstallHost(): Promise<number> {
         ]
       : process.platform === "win32"
       ? [
-          { dir: path.join(process.env.APPDATA ?? home, "ConvoLink/NativeMessagingHosts/chrome"), body: chromeManifest },
-          { dir: path.join(process.env.APPDATA ?? home, "ConvoLink/NativeMessagingHosts/gecko"), body: geckoManifest },
+          { dir: path.join(process.env.APPDATA ?? home, "ConvoLink/NativeMessagingHosts/chrome"), body: chromeManifest, winRegKey: "HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.convolink.bridge" },
+          { dir: path.join(process.env.APPDATA ?? home, "ConvoLink/NativeMessagingHosts/edge"), body: chromeManifest, winRegKey: "HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.convolink.bridge" },
+          { dir: path.join(process.env.APPDATA ?? home, "ConvoLink/NativeMessagingHosts/gecko"), body: geckoManifest, winRegKey: "HKCU\\Software\\Mozilla\\NativeMessagingHosts\\com.convolink.bridge" },
         ]
       : [];
 
   for (const t of targets) {
     fs.mkdirSync(t.dir, { recursive: true });
-    fs.writeFileSync(path.join(t.dir, "com.convolink.bridge.json"), `${JSON.stringify(t.body, null, 2)}\n`, { mode: 0o644 });
+    const manifestFile = path.join(t.dir, "com.convolink.bridge.json");
+    fs.writeFileSync(manifestFile, `${JSON.stringify(t.body, null, 2)}\n`, { mode: 0o644 });
+    if (process.platform === "win32" && t.winRegKey) {
+      Bun.spawnSync(["reg", "add", t.winRegKey, "/ve", "/t", "REG_SZ", "/d", manifestFile, "/f"]);
+    }
   }
   console.log(`✅ Installed Native Messaging host manifests (${targets.length} browser targets) -> ${hostPath}`);
   return 0;

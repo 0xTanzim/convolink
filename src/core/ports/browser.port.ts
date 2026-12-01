@@ -63,6 +63,7 @@ export interface BrowserPort {
       readonly prompt: string;
       readonly timeoutMs: number;
       readonly submitAckTimeoutMs?: number;
+      readonly cadence?: "human" | "fast";
       readonly prevTurnCount: number;
       readonly prevLastHash: string;
       readonly files?: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly base64: string }>;

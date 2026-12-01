@@ -46,18 +46,18 @@ function isSocketDead(err: unknown): boolean {
 async function invokeInProcess(
   command: Parameters<DaemonClient["sendRequest"]>[0],
   payload?: Record<string, unknown>,
-): Promise<any> {
+): Promise<unknown> {
   const orch = await getFallbackOrchestrator();
   switch (command) {
     case "list": return orch.listTabs();
-    case "ask": return orch.ask(payload as any);
-    case "compare": return orch.compare(payload as any);
+    case "ask": return orch.ask(payload as unknown as Parameters<typeof orch.ask>[0]);
+    case "compare": return orch.compare(payload as unknown as Parameters<typeof orch.compare>[0]);
     case "doctor": return orch.doctor();
     case "tab_new": return orch.createTab(payload?.target as string);
     case "tab_close": return orch.closeTab(payload?.targetId as string);
     case "tab_back": return orch.goBack(payload?.targetId as string);
     case "tab_undo": return orch.undo(payload?.targetId as string);
-    case "thread_export": return orch.exportThread(payload?.threadId as string, payload?.format as any);
+    case "thread_export": return orch.exportThread(payload?.threadId as string, (payload?.format === "json" ? "json" : "markdown"));
     case "thread_resume": return orch.resumeThread(payload?.threadId as string);
     case "ledger_search": return orch.searchLedger(payload?.query as string, payload?.limit as number);
     case "thread_history": return [];

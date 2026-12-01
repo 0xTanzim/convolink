@@ -1,4 +1,15 @@
-import type { PlatformId } from "./platform.port.js";
+import type { ModelTier, PlatformId, ReasoningMode } from "./platform.port.js";
+
+export interface WorkflowConfig {
+  readonly defaultPlatform?: PlatformId;
+  readonly defaultMode?: ReasoningMode;
+  readonly defaultTier?: ModelTier;
+  readonly defaultSession?: string;
+  readonly timeoutMs?: number;
+  readonly cadence?: "human" | "fast";
+  readonly wakeMode?: "none" | "tab-focus" | "cdp";
+  readonly maxAttachedBytes?: number;
+}
 
 export type BrowserId =
   | "chrome"
@@ -49,6 +60,7 @@ export interface ConvoProjectConfig {
   readonly default?: BrowserBinding;
   readonly platforms?: Partial<Record<PlatformId, BrowserBinding>>;
   readonly devices?: Readonly<Record<string, DeviceBindingProfile>>;
+  readonly workflow?: WorkflowConfig;
   // Legacy fields kept readable for existing files; not written back.
   readonly browser?: string;
   readonly profileEmail?: string;
@@ -62,6 +74,7 @@ export interface ConvoProjectConfigV2 {
   readonly platforms?: Partial<Record<PlatformId, BrowserBinding>>;
   readonly defaultPlatform?: PlatformId;
   readonly devices?: Readonly<Record<string, DeviceBindingProfile>>;
+  readonly workflow?: WorkflowConfig;
 }
 
 export type ConfigReadStatus = "missing" | "ok" | "invalid";

@@ -24,6 +24,8 @@ reports/
 dist/
 build/
 .output/
+native/convo-host/target/
+*.tgz
 *.zip
 *.tsbuildinfo
 .turbo/

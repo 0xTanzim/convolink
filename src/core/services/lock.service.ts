@@ -89,13 +89,17 @@ export class LockService {
   public async withLock<T>(
     targetId: string,
     action: (handle: LockHandle) => Promise<T>,
-    ttlMs: number = LockService.DEFAULT_TTL_MS,
+    ttlOrOptions: number | { readonly ttlMs?: number; readonly renewIntervalMs?: number } = LockService.DEFAULT_TTL_MS,
   ): Promise<T> {
+    const ttlMs = typeof ttlOrOptions === "number" ? ttlOrOptions : (ttlOrOptions.ttlMs ?? LockService.DEFAULT_TTL_MS);
     const handle = await this.acquireLock(targetId, ttlMs);
-    const intervalMs = Math.max(100, Math.floor(ttlMs / 3));
+    const intervalMs = typeof ttlOrOptions === "object" && ttlOrOptions.renewIntervalMs
+      ? Math.max(10, ttlOrOptions.renewIntervalMs)
+      : Math.max(100, Math.floor(ttlMs / 3));
     const timer = setInterval(() => {
       this.renewLock(handle, ttlMs).catch(() => {});
     }, intervalMs);
+    timer.unref?.();
 
     try {
       return await action(handle);

@@ -18,6 +18,8 @@ export type ConvoErrorCode =
   | "thread-not-found"
   | "login-required"
   | "challenge-detected"
+  | "account-restricted"
+  | "rate-limited"
   | "not-ready"
   | "submission-failed"
   | "daemon-required"
@@ -47,6 +49,8 @@ export const EXIT_CODES: Readonly<Record<ConvoErrorCode, number>> = {
   "thread-not-found": 2,
   "login-required": 4,
   "challenge-detected": 4,
+  "account-restricted": 4,
+  "rate-limited": 4,
   "not-ready": 5,
   "submission-failed": 5,
   "daemon-required": 3,
@@ -95,6 +99,12 @@ const DEFAULT_NEXT_ACTIONS: Partial<Record<ConvoErrorCode, readonly NextAction[]
   ],
   "login-required": [
     { command: "convo init --json", description: "Check which browser profile is authenticated" },
+  ],
+  "account-restricted": [
+    { command: "convo doctor --json", description: "Check which other platforms remain healthy" },
+  ],
+  "rate-limited": [
+    { command: "convo doctor --json", description: "Wait for cooldown or switch to another platform" },
   ],
   "session-busy": [
     { command: "convo discuss --new \"<prompt>\"", description: "Start a separate discussion thread instead of waiting" },

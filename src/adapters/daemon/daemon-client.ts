@@ -8,7 +8,7 @@ export interface DaemonClientOptions {
 }
 
 interface PendingItem {
-  readonly resolve: (val: any) => void;
+  readonly resolve: (val: IpcResponse) => void;
   readonly reject: (err: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
   readonly onEvent?: (event: string, data: unknown) => void;
@@ -126,7 +126,12 @@ export class DaemonClient {
         reject(new Error(`IPC request '${command}' timed out after ${timeoutMs}ms`));
       }, timeoutMs);
 
-      this.pending.set(id, { resolve, reject, timer, onEvent: options?.onEvent });
+      this.pending.set(id, {
+        resolve: (val) => resolve(val as IpcResponse & { result?: T }),
+        reject,
+        timer,
+        onEvent: options?.onEvent,
+      });
       try {
         socket.write(JSON.stringify(request) + "\n");
       } catch (err) {

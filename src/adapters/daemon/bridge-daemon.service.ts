@@ -153,8 +153,15 @@ export class BridgeDaemonService {
       case "discuss":
       case "ask": {
         const p = (payload ?? {}) as Record<string, any>;
-        const toggles = (p.toggles || p.deepSearch !== undefined || p.deepThink !== undefined)
-          ? { search: p.deepSearch ?? p.toggles?.search, think: p.deepThink ?? p.toggles?.think } : undefined;
+        const rawToggles = (p.toggles ?? {}) as Record<string, any>;
+        const mergedToggles = {
+          ...(rawToggles.search !== undefined || p.deepSearch !== undefined ? { search: p.deepSearch ?? rawToggles.search } : {}),
+          ...(rawToggles.think !== undefined || p.deepThink !== undefined ? { think: p.deepThink ?? rawToggles.think } : {}),
+          ...(rawToggles.deepResearch !== undefined ? { deepResearch: rawToggles.deepResearch } : {}),
+          ...(rawToggles.canvas !== undefined ? { canvas: rawToggles.canvas } : {}),
+          ...(rawToggles.tier !== undefined ? { tier: rawToggles.tier } : {}),
+        };
+        const toggles = Object.keys(mergedToggles).length > 0 ? mergedToggles : undefined;
         let thread = p.thread;
         if (!thread && p.threadUrl) {
           const parsed = parseThreadUrl(String(p.threadUrl));
@@ -164,6 +171,7 @@ export class BridgeDaemonService {
           prompt: String(p.prompt ?? ""), platform: p.platform, targetId: p.targetId ? String(p.targetId) : undefined,
           timeoutMs: p.timeoutMs ? Number(p.timeoutMs) : undefined, toggles, files: Array.isArray(p.files) ? p.files : undefined,
           autoContinue: p.autoContinue !== false, newChat: Boolean(p.newChat), openTab: Boolean(p.openTab),
+          ...(p.cadence === "human" || p.cadence === "fast" ? { cadence: p.cadence } : {}),
           ...(thread ? { thread } : {}),
           ...(emitEvent ? {
             progress: {
@@ -272,12 +280,12 @@ export class BridgeDaemonService {
           try {
             process.kill(data.pid, 0);
             throw new Error(`ConvoLink daemon is already running (PID: ${data.pid})`);
-          } catch (e: any) {
-            if (e.code !== "ESRCH") throw e;
+          } catch (e: unknown) {
+            if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
           }
         }
-      } catch (err: any) {
-        if (err.message.includes("already running")) throw err;
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message.includes("already running")) throw err;
       }
     }
     try { fs.unlinkSync(this.socketPath); } catch {}

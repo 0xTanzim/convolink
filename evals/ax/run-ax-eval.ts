@@ -51,6 +51,7 @@ export async function runAxEval(runsPerProfile = 5): Promise<void> {
       if (code !== 0) return false;
       return out.includes('"hasWrite":false') && out.includes('"hasOneOf":true') && out.includes('"hasDoctor":true');
     }),
+    runGate("hygiene-core-loc-and-any", ["bun", "test", "tests/unit/hygiene-contracts.test.ts"], (_out, code) => code === 0),
   ];
 
   const skillText = fs.readFileSync(path.join(ROOT, "skills/convolink/SKILL.md"), "utf8");

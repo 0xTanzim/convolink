@@ -19,6 +19,8 @@ export interface RecordExchangeInput {
   readonly answer: string;
   readonly codeBlocks: readonly CodeBlock[];
   readonly turnHash: string;
+  readonly truncated?: boolean;
+  readonly riskLabels?: readonly string[];
   readonly preserveActiveSession?: boolean;
 }
 
@@ -75,31 +77,40 @@ export class DiscussionSessionService {
     const now = new Date().toISOString();
     const existingContext = await fs.promises
       .readFile(this.sessionContextPath(workDir, sessionName), "utf8")
-      .catch(() => fs.promises.readFile(path.join(workDir, ".convo", "CONTEXT.md"), "utf8").catch(() => ""));
+      .catch(() =>
+        sessionName === "default"
+          ? fs.promises.readFile(path.join(workDir, ".convo", "CONTEXT.md"), "utf8").catch(() => "")
+          : "",
+      );
     const prior = existingContext ? parsePriorContext(existingContext) : undefined;
 
+    const quarantined = Boolean(input.truncated || input.riskLabels?.includes("potential_prompt_injection"));
     const turns: ConversationTurn[] = [
       { turnIndex: turnCount * 2 - 2, role: "user", markdownContent: input.prompt, codeBlocks: [], contentHash: sha256(input.prompt) },
       { turnIndex: turnCount * 2 - 1, role: "assistant", markdownContent: input.answer, codeBlocks: [...input.codeBlocks], contentHash: input.turnHash },
     ];
 
-    const packet = this.compiler.compile({
-      projectId: path.basename(workDir),
-      threadId: input.threadId,
-      platform: input.platform,
-      layoutVariant: "v3",
-      turns,
-      ...(prior ? { prior } : {}),
-    });
+    let contextHash = existing?.lastContextHash ?? "";
+    if (!quarantined) {
+      const packet = this.compiler.compile({
+        projectId: path.basename(workDir),
+        threadId: input.threadId,
+        platform: input.platform,
+        layoutVariant: "v3",
+        turns,
+        ...(prior ? { prior } : {}),
+      });
 
-    const scope = resolveWorkspaceScope(workDir, sessionName);
-    await this.sink.persist(
-      [
-        { relativePath: path.join("sessions", scope.sessionName, "CONTEXT.md"), language: "markdown", content: packet.markdownBody },
-        { relativePath: "CONTEXT.md", language: "markdown", content: packet.markdownBody },
-      ],
-      { outDir: path.join(workDir, ".convo"), overwrite: true },
-    );
+      const scope = resolveWorkspaceScope(workDir, sessionName);
+      await this.sink.persist(
+        [
+          { relativePath: path.join("sessions", scope.sessionName, "CONTEXT.md"), language: "markdown", content: packet.markdownBody },
+          { relativePath: "CONTEXT.md", language: "markdown", content: packet.markdownBody },
+        ],
+        { outDir: path.join(workDir, ".convo"), overwrite: true },
+      );
+      contextHash = packet.packetHash;
+    }
 
     const record: MentorSessionRecord = {
       sessionName,
@@ -113,7 +124,7 @@ export class DiscussionSessionService {
       lastTurnHash: input.turnHash,
       lastPromptHash: sha256(input.prompt),
       lastPromptPreview: input.prompt.trim().replace(/\s+/g, " ").slice(0, 140),
-      lastContextHash: packet.packetHash,
+      lastContextHash: contextHash,
       updatedAt: now,
     };
 

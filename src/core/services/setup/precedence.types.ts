@@ -1,4 +1,4 @@
-import type { BrowserId, ConvoProjectConfig, TransportId } from "../../ports/config.port.js";
+import type { BrowserId, ConvoProjectConfig, TransportId, WorkflowConfig } from "../../ports/config.port.js";
 import type { PlatformId } from "../../ports/platform.port.js";
 
 export type ConfigSource = "flag" | "env" | "project" | "user" | "derived";
@@ -33,6 +33,7 @@ export interface ResolvedSetup {
   readonly port: number;
   readonly host?: string;
   readonly endpoint: string;
+  readonly workflow?: WorkflowConfig;
   readonly sources: Readonly<Record<"browserId" | "profileId" | "profilePath" | "transport" | "port", ConfigSource>>;
 }
 

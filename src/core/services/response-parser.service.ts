@@ -5,6 +5,7 @@ export type SnippetKind = "patch" | "snippet" | "mermaid" | "command" | "config"
 export interface AdvisorySnippet {
   readonly index: number;
   readonly targetFile?: string;
+  readonly targetExists?: boolean;
   readonly language: string;
   readonly kind: SnippetKind;
   readonly code: string;
@@ -31,7 +32,11 @@ const CONFIG_LANGS = new Set(["json", "yaml", "yml", "toml", "ini", "env"]);
  * Never performs filesystem writes.
  */
 export class ResponseParserService {
-  public parse(markdown: string, codeBlocks?: readonly CodeBlock[]): ParsedResponseExtras {
+  public parse(
+    markdown: string,
+    codeBlocks?: readonly CodeBlock[],
+    options?: { readonly pathExists?: (relativePath: string) => boolean },
+  ): ParsedResponseExtras {
     const rawBlocks: CodeBlock[] =
       codeBlocks && codeBlocks.length > 0
         ? [...codeBlocks]
@@ -47,7 +52,7 @@ export class ResponseParserService {
       const block = rawBlocks[i]!;
       const lang = (typeof block.language === "string" && block.language.trim() ? block.language : "text").toLowerCase();
       const rawCode = typeof block.code === "string" ? block.code : "";
-      const parsed = this.parseBlock(i + 1, lang, rawCode);
+      const parsed = this.parseBlock(i + 1, lang, rawCode, options?.pathExists);
       if (!parsed.code.trim()) continue;
       snippets.push(parsed);
       if (parsed.kind === "mermaid") mermaidBlocks.push(parsed.code);
@@ -56,7 +61,12 @@ export class ResponseParserService {
     return { snippets, mermaidBlocks };
   }
 
-  private parseBlock(index: number, language: string, rawContent: string): AdvisorySnippet {
+  private parseBlock(
+    index: number,
+    language: string,
+    rawContent: string,
+    pathExists?: (relativePath: string) => boolean,
+  ): AdvisorySnippet {
     let code = rawContent;
     let targetFile: string | undefined;
 
@@ -78,9 +88,11 @@ export class ResponseParserService {
 
     const cleanCode = code.trimEnd();
     const kind = this.classifyKind(language, cleanCode);
+    const targetExists = targetFile && pathExists ? pathExists(targetFile) : undefined;
     return {
       index,
       ...(targetFile ? { targetFile } : {}),
+      ...(targetExists !== undefined ? { targetExists } : {}),
       language,
       kind,
       code: cleanCode,

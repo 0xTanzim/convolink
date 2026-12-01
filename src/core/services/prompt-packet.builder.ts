@@ -49,7 +49,11 @@ export class PromptPacketBuilder {
     sections.push("", params.prompt.trim());
 
     if (params.attachedBlocks && params.attachedBlocks.length > 0) {
-      sections.push("", ...params.attachedBlocks);
+      sections.push(
+        "",
+        "Grounding Rule: Reference only observed file paths/lines or URLs from the attached context; tag any unverified assumption as [INFERRED].",
+        ...params.attachedBlocks,
+      );
     }
 
     return sections.join("\n").trim();

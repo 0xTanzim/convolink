@@ -4,11 +4,12 @@ import type { LockService } from "./lock.service.js";
 import type { StateJournalService } from "./journal.service.js";
 import type { DiscoveredTab } from "./orchestrator.types.js";
 import { TabResolver } from "./tab-resolver.js";
-import { findThreadTab, latestManagedTab } from "./tab-plan.js";
+import { latestManagedTab } from "./tab-plan.js";
 import { ConvoError } from "../errors/convo-error.js";
 import type { ThreadTarget } from "./setup/thread-target.js";
 import type { TabRegistryPort } from "../ports/tab-registry.port.js";
 import type { TabReadinessPort } from "../ports/tab-readiness.port.js";
+import { captureTabConversation, goBackTabNavigation, resolveThreadTab, undoTabNavigation } from "./tab-thread-resolver.js";
 
 export interface TabManagerOptions {
   /** How long a newly created tab may take to become usable. */
@@ -18,24 +19,14 @@ export interface TabManagerOptions {
 }
 
 const DEFAULT_READINESS_TIMEOUT_MS = process.env.NODE_ENV === "test" ? 0 : 20_000;
-
 const noOpTabRegistry: TabRegistryPort = {
   recordManagedTab: () => {}, forgetManagedTab: () => {}, isManagedTab: () => false, isManagedTabRef: () => false,
 };
 
-async function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-  return Promise.race([
-    promise.catch(() => undefined),
-    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ms)),
-  ]);
-}
-
 export class TabManagerService {
   private static defaultRegistry: TabRegistryPort = noOpTabRegistry;
 
-  public static setDefaultRegistry(registry: TabRegistryPort): void {
-    this.defaultRegistry = registry;
-  }
+  public static setDefaultRegistry(registry: TabRegistryPort): void { this.defaultRegistry = registry; }
 
   private readonly browser: BrowserPort;
   private readonly drivers: readonly PlatformPort[];
@@ -72,30 +63,7 @@ export class TabManagerService {
     driver: PlatformPort,
     handle: SessionHandle,
   ): Promise<DiscoveredTab> {
-    const initialHref = await withDeadline(this.browser.evaluate<unknown>(handle, "location.href"), 5000);
-    if (typeof initialHref !== "string" || !initialHref.startsWith("http")) return tab;
-
-    let href: string = initialHref;
-    let threadId = driver.extractThreadId(href);
-    if ((!threadId || threadId === "default") && process.env.NODE_ENV !== "test") {
-      const settleDeadline = Date.now() + 1200;
-      while (Date.now() < settleDeadline) {
-        await new Promise((r) => setTimeout(r, 200));
-        const nextHref = await withDeadline(this.browser.evaluate<unknown>(handle, "location.href"), 1500);
-        if (typeof nextHref === "string" && nextHref.startsWith("http")) {
-          const nextId = driver.extractThreadId(nextHref);
-          if (nextId && nextId !== "default") {
-            href = nextHref;
-            threadId = nextId;
-            break;
-          }
-        }
-      }
-    }
-    this.tabRegistry.recordManagedTab({
-      targetId: tab.targetId, platform: tab.platformId ?? "other", url: href, threadId, createdAt: new Date().toISOString(),
-    });
-    return { ...tab, url: href, threadId };
+    return captureTabConversation(tab, driver, handle, this.browser, this.tabRegistry);
   }
 
   public async createTab(platformOrUrl: PlatformId | string, options?: { readonly clientId?: string }): Promise<DiscoveredTab> {
@@ -202,13 +170,7 @@ export class TabManagerService {
           (t) => t.platformId === options.platform && t.threadId === null && !this.lockService.isLocked?.(t.targetId),
         );
         if (idleHome) {
-          this.tabRegistry.recordManagedTab({
-            targetId: idleHome.targetId,
-            platform: idleHome.platformId ?? options.platform,
-            url: idleHome.url,
-            threadId: null,
-            createdAt: new Date().toISOString(),
-          });
+          this.tabRegistry.recordManagedTab({ targetId: idleHome.targetId, platform: idleHome.platformId ?? options.platform, url: idleHome.url, threadId: null, createdAt: new Date().toISOString() });
           return idleHome;
         }
       }
@@ -218,59 +180,18 @@ export class TabManagerService {
     return TabResolver.resolveTargetTab(options, tabs);
   }
 
-  private async resolveThread(target: ThreadTarget, tabs: readonly DiscoveredTab[]): Promise<DiscoveredTab> {
-    const existing = findThreadTab(tabs, target);
-    if (existing) return existing;
-
-    const managed = latestManagedTab(tabs, target.platform, (t) => this.tabRegistry.isManagedTabRef(t));
-    if (managed && this.browser.navigate) {
-      const handle = await this.browser.attach(managed.targetId);
-      try {
-        await this.browser.navigate(handle, target.url);
-      } finally {
-        await this.browser.detach(handle);
-      }
-      const driver = this.drivers.find((d) => d.id === target.platform);
-      if (driver) await this.waitUntilUsable(managed.targetId, driver);
-      return { ...managed, url: target.url, threadId: target.threadId };
-    }
-
-    const created = await this.createTab(target.url);
-    if (created.threadId !== null && created.threadId !== target.threadId) {
-      await this.closeTab(created.targetId).catch(() => {});
-      throw new ConvoError(
-        "thread-not-found",
-        `Opened ${target.url} but landed on thread '${created.threadId ?? "none"}'.`,
-        "Check the conversation URL is still valid and that you are signed in for this profile.",
-      );
-    }
-    return created;
-  }
-
-  public async undo(tab: DiscoveredTab): Promise<{ restoredUrl: string } | null> {
-    if (!this.journalService || !this.browser.navigate) return null;
-    const previous = this.journalService.getPrevious(tab.targetId);
-    if (!previous?.url) return null;
-    return this.lockService.withLock(tab.targetId, async () => {
-      const handle = await this.browser.attach(tab.targetId);
-      try {
-        await this.browser.navigate!(handle, previous.url!);
-        return { restoredUrl: previous.url! };
-      } finally {
-        await this.browser.detach(handle);
-      }
+  private resolveThread(target: ThreadTarget, tabs: readonly DiscoveredTab[]): Promise<DiscoveredTab> {
+    return resolveThreadTab({
+      target, tabs, browser: this.browser, drivers: this.drivers, tabRegistry: this.tabRegistry,
+      waitUntilUsable: (id, d) => this.waitUntilUsable(id, d), createTab: (url) => this.createTab(url), closeTab: (id) => this.closeTab(id),
     });
   }
 
-  public async goBack(targetId: string): Promise<void> {
-    if (!this.browser.goBack) return;
-    await this.lockService.withLock(targetId, async () => {
-      const handle = await this.browser.attach(targetId);
-      try {
-        await this.browser.goBack!(handle);
-      } finally {
-        await this.browser.detach(handle);
-      }
-    });
+  public undo(tab: DiscoveredTab): Promise<{ restoredUrl: string } | null> {
+    return undoTabNavigation(tab, this.browser, this.lockService, this.journalService);
+  }
+
+  public goBack(targetId: string): Promise<void> {
+    return goBackTabNavigation(targetId, this.browser, this.lockService);
   }
 }

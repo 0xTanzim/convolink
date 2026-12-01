@@ -17,7 +17,7 @@ const SECRET_MODE = 0o600;
 const KNOWN_KEYS = new Set([
   "version", "browserId", "browserPath", "profileId", "profilePath",
   "profileLabel", "clientId", "transport", "port", "host", "extension",
-  "defaultPlatform", "default", "platforms", "devices",
+  "defaultPlatform", "default", "platforms", "devices", "workflow",
 ]);
 
 export interface AdapterOptions {
@@ -129,6 +129,7 @@ export class ProjectConfigAdapter implements ConfigStorePort {
         platforms: record.platforms as ConvoProjectConfig["platforms"],
         devices: record.devices as ConvoProjectConfig["devices"],
         defaultPlatform: record.defaultPlatform as ConvoProjectConfig["defaultPlatform"],
+        workflow: record.workflow as ConvoProjectConfig["workflow"],
         browserId: def.browserId,
         profileId: def.profileId,
         profilePath: def.profilePath,
@@ -174,6 +175,7 @@ export class ProjectConfigAdapter implements ConfigStorePort {
         ...(config.platforms ? { platforms: config.platforms } : {}),
         ...(config.devices ? { devices: config.devices } : {}),
         ...(config.defaultPlatform ? { defaultPlatform: config.defaultPlatform } : {}),
+        ...(config.workflow ? { workflow: config.workflow } : {}),
       };
     }
     return {
@@ -220,6 +222,7 @@ export function upcastToV2(config: ConvoProjectConfig): ConvoProjectConfigV2 {
       ...(config.platforms ? { platforms: config.platforms } : {}),
       ...(config.devices ? { devices: config.devices } : {}),
       ...(config.defaultPlatform ? { defaultPlatform: config.defaultPlatform } : {}),
+      ...(config.workflow ? { workflow: config.workflow } : {}),
     };
   }
   const browserId = config.browserId ?? legacyBrowserId(config.browser) ?? "chrome";

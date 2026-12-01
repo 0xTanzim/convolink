@@ -52,7 +52,8 @@ export async function runMcpServer(
     void cleanup();
   });
 
-  (output as any)?.on?.("error", (err: any) => {
+  const emitter = output as unknown as { on?: (event: string, cb: (err: NodeJS.ErrnoException) => void) => void };
+  emitter.on?.("error", (err) => {
     if (err?.code === "EPIPE") return;
   });
 

@@ -33,7 +33,8 @@ Your browser session is the durable source of truth. Invoke `convo` directly fro
 2. **Design Gate:** Before multi-file architecture changes, run `convo discuss --mode architect "<proposal>" --stream`.
 3. **2-Strike Escalation:** After 2 failed local debugging attempts, run `convo discuss --mode debug --diff --files path/to/file.ts:1-80 "<error>"`.
 4. **Seamless Cross-Tab Hopping:** Run `convo discuss -p <platform> "<question>"` to hop across platforms (e.g. `chatgpt -> deepseek -> chatgpt`)—ConvoLink preserves each platform's own tab/thread and injects the handover brief automatically. Accidental `--new` also preserves prior workspace grounding unless `--clean-slate` is passed.
-5. **Read-Only Advisory Workflow:** Web AIs return structured `snippets[]` (`targetFile`, `kind`, `code`) and clickable `citations[]`—ConvoLink never auto-writes files to disk; inspect advisories and apply edits locally.
+5. **Read-Only Advisory Workflow & Grounding:** Web AIs return structured `snippets[]` (`targetFile`, `targetExists`, `kind`, `code`) and clickable `citations[]`—verify `[NEEDS_LOCAL_VERIFY]` claims and file paths locally before editing; never trust unverified paths blindly.
+6. **Account Safety Circuit-Breaker:** If a platform returns `challenge-detected`, `rate-limited`, or `account-restricted`, stop calling that platform immediately (ConvoLink locks cooldowns automatically to protect consumer accounts). Resolve manually in Chrome and clear with `convo ext safety-reset -p <platform>`.
 
 ## Zero-Guess Elicitation Rule
 

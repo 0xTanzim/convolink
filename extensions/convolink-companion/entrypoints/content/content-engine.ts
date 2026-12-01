@@ -2,6 +2,7 @@ import { PLATFORM_SELECTORS, platformForUrl, type PlatformKey } from "../platfor
 import { deepQuerySelector, deepQuerySelectorAll, pickVisible } from "./shadow-dom.js";
 import { probeAuthStatus } from "./auth-probe.js";
 import { observeStreamCompletion } from "./stream-observer.js";
+import { computeCadenceProfile, simulateHumanPointerClick, simulateHumanPointerFocus, type CadenceMode } from "./human-cadence.js";
 
 const api = ((globalThis as unknown as { browser?: typeof chrome }).browser ?? chrome) as typeof chrome;
 let activeStreamRequestId: number | null = null;
@@ -199,12 +200,26 @@ api.runtime.onMessage.addListener((msg: Record<string, unknown>, _sender, sendRe
     const timeoutMs = Number(msg.timeoutMs ?? 180_000);
     const prevTurnCount = Number(msg.prevTurnCount ?? 0);
     const prevLastHash = String(msg.prevLastHash ?? "");
+    const cadenceMode: CadenceMode = msg.cadence === "fast" ? "fast" : "human";
+    const cadence = computeCadenceProfile(cadenceMode, prompt.length);
     const files = Array.isArray(msg.files) ? (msg.files as Array<{ name: string; mimeType: string; base64: string }>) : [];
 
     (async () => {
       try {
         const auth = probeAuthStatus(selectors);
-        if (auth === "logged_out" || auth === "challenge") {
+        if (auth === "logged_out" || auth === "challenge" || auth === "restricted" || auth === "rate_limited") {
+          const codeMap: Record<string, string> = {
+            challenge: "challenge-detected",
+            restricted: "account-restricted",
+            rate_limited: "rate-limited",
+            logged_out: "login-required",
+          };
+          const msgMap: Record<string, string> = {
+            challenge: "Verification challenge detected in tab.",
+            restricted: "Account restriction or policy suspension banner detected in tab.",
+            rate_limited: "Rate limit or unusual activity warning detected in tab.",
+            logged_out: "Login required in tab.",
+          };
           api.runtime.sendMessage({
             type: "CONTENT_STREAM_EVENT",
             frame: {
@@ -212,8 +227,8 @@ api.runtime.onMessage.addListener((msg: Record<string, unknown>, _sender, sendRe
               event: "GENERATION_ERROR",
               requestId,
               error: {
-                code: auth === "challenge" ? "challenge-detected" : "login-required",
-                message: auth === "challenge" ? "Verification challenge detected in tab." : "Login required in tab.",
+                code: codeMap[auth] ?? "login-required",
+                message: msgMap[auth] ?? "Login required in tab.",
                 retryable: false,
               },
             },
@@ -224,15 +239,14 @@ api.runtime.onMessage.addListener((msg: Record<string, unknown>, _sender, sendRe
         const composer = await waitForPageReady(selectors);
         if (!composer) throw new Error(`Composer not found for ${platform}`);
 
-        // Scroll composer into view and ensure focus before typing
-        composer.scrollIntoView({ block: "center", inline: "nearest" });
-        composer.focus();
+        await new Promise((r) => setTimeout(r, cadence.preFocusMs));
+        await simulateHumanPointerFocus(composer);
 
         if (files.length > 0) attachFilesToPage(composer, files);
         if (!fillElement(composer, prompt)) throw new Error("Composer did not accept prompt");
 
-        // Short settle so React/ProseMirror reconciles text & enables Send
-        await new Promise((r) => setTimeout(r, 60));
+        // Human-like review pause + React/ProseMirror state settle before sending
+        await new Promise((r) => setTimeout(r, cadence.preSendMs));
 
         // Snapshot baseline turns & last answer hash using the exact same selectors
         // before clicking Send so readThread() count differences can never stall settle.
@@ -255,20 +269,20 @@ api.runtime.onMessage.addListener((msg: Record<string, unknown>, _sender, sendRe
         }
 
         if (sendBtn) {
-          sendBtn.click();
+          await simulateHumanPointerClick(sendBtn);
         } else {
           composer.focus();
           composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
           composer.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
         }
 
-        // Verify submission actually cleared the composer; if not, retry sendBtn / Enter once
-        await new Promise((r) => setTimeout(r, 250));
+        // Wait calmly before checking whether composer actually submitted (avoids double-clicks on slow networks)
+        await new Promise((r) => setTimeout(r, cadence.postClickVerifyMs));
         const stillHasText = ((composer.innerText || (composer as unknown as { value?: string }).value || "") as string).trim().length > 0;
         if (stillHasText) {
           const retryBtn = findSendButtonNear(composer, selectors.send);
           if (retryBtn && !retryBtn.disabled && retryBtn.getAttribute("aria-disabled") !== "true") {
-            retryBtn.click();
+            await simulateHumanPointerClick(retryBtn);
           } else {
             composer.focus();
             composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true }));
@@ -316,16 +330,24 @@ api.runtime.onMessage.addListener((msg: Record<string, unknown>, _sender, sendRe
         });
       } catch (err) {
         const msgText = err instanceof Error ? err.message : String(err);
-        const code = msgText === "ERR_AUTH_CHALLENGE"
-          ? "challenge-detected"
-          : msgText === "ERR_LOGIN_REQUIRED"
-            ? "login-required"
-            : "internal";
-        const message = code === "challenge-detected"
-          ? "Human verification challenge detected in tab. Complete it manually in Chrome and retry."
-          : code === "login-required"
-            ? "Login required in tab."
-            : msgText;
+        const code = msgText === "ERR_ACCOUNT_RESTRICTED"
+          ? "account-restricted"
+          : msgText === "ERR_RATE_LIMITED"
+            ? "rate-limited"
+            : msgText === "ERR_AUTH_CHALLENGE"
+              ? "challenge-detected"
+              : msgText === "ERR_LOGIN_REQUIRED"
+                ? "login-required"
+                : "internal";
+        const message = code === "account-restricted"
+          ? "Account restriction or policy suspension detected in tab."
+          : code === "rate-limited"
+            ? "Rate limit or unusual activity detected in tab."
+            : code === "challenge-detected"
+              ? "Human verification challenge detected in tab. Complete it manually in Chrome and retry."
+              : code === "login-required"
+                ? "Login required in tab."
+                : msgText;
         void api.runtime.sendMessage({
           type: "CONTENT_STREAM_EVENT",
           frame: {

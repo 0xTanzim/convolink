@@ -158,6 +158,18 @@ export async function observeStreamCompletion(
       }
 
       const auth = probeAuthStatus(selectors);
+      if (auth === "restricted") {
+        settled = true;
+        cleanup(observer, watchdog);
+        reject(new Error("ERR_ACCOUNT_RESTRICTED"));
+        return;
+      }
+      if (auth === "rate_limited") {
+        settled = true;
+        cleanup(observer, watchdog);
+        reject(new Error("ERR_RATE_LIMITED"));
+        return;
+      }
       if (auth === "login_required" as string || auth === "logged_out" || auth === "challenge") {
         settled = true;
         cleanup(observer, watchdog);

@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { HostEnv } from "../../core/env/host-env.js";
 import type { ManagedTabRecord, TabRef, TabRegistryPort } from "../../core/ports/tab-registry.port.js";
@@ -8,6 +9,9 @@ export type { ManagedTabRecord, TabRef, TabRegistryPort };
 const FILE = "tabs.json";
 
 function registryPath(): string {
+  if (process.env.NODE_ENV === "test") {
+    return path.join(os.tmpdir(), `convolink-test-tabs-${process.pid}.json`);
+  }
   return path.join(HostEnv.getLockDir(), FILE);
 }
 

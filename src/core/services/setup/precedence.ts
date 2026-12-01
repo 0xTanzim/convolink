@@ -144,6 +144,22 @@ export function resolveSetup(input: SetupInput): SetupResolution {
 
   const resolvedPort = port.value ?? DEFAULTS[transport.value];
   const resolvedHost = host.value ?? "127.0.0.1";
+  const pw = input.project?.workflow;
+  const uw = input.user?.workflow;
+  const envCadence = env.CONVOLINK_CADENCE === "fast" || env.CONVOLINK_CADENCE === "human" ? env.CONVOLINK_CADENCE : undefined;
+  const envTimeout = env.CONVOLINK_TIMEOUT_MS && Number(env.CONVOLINK_TIMEOUT_MS) > 0 ? Number(env.CONVOLINK_TIMEOUT_MS) : undefined;
+  const envPlatform = env.CONVOLINK_DEFAULT_PLATFORM as PlatformId | undefined;
+  const workflow: import("../../ports/config.port.js").WorkflowConfig = {
+    ...(envPlatform ?? pw?.defaultPlatform ?? uw?.defaultPlatform ? { defaultPlatform: envPlatform ?? pw?.defaultPlatform ?? uw?.defaultPlatform } : {}),
+    ...(pw?.defaultMode ?? uw?.defaultMode ? { defaultMode: pw?.defaultMode ?? uw?.defaultMode } : {}),
+    ...(pw?.defaultTier ?? uw?.defaultTier ? { defaultTier: pw?.defaultTier ?? uw?.defaultTier } : {}),
+    ...(pw?.defaultSession ?? uw?.defaultSession ? { defaultSession: pw?.defaultSession ?? uw?.defaultSession } : {}),
+    ...(envTimeout ?? pw?.timeoutMs ?? uw?.timeoutMs ? { timeoutMs: envTimeout ?? pw?.timeoutMs ?? uw?.timeoutMs } : {}),
+    cadence: envCadence ?? pw?.cadence ?? uw?.cadence ?? "human",
+    wakeMode: pw?.wakeMode ?? uw?.wakeMode ?? "none",
+    ...(pw?.maxAttachedBytes ?? uw?.maxAttachedBytes ? { maxAttachedBytes: pw?.maxAttachedBytes ?? uw?.maxAttachedBytes } : {}),
+  };
+
   return {
     ok: true,
     value: {
@@ -156,6 +172,7 @@ export function resolveSetup(input: SetupInput): SetupResolution {
       port: resolvedPort,
       host: resolvedHost,
       endpoint: `http://${resolvedHost}:${resolvedPort}`,
+      workflow,
       sources: {
         browserId: browser.source,
         profileId: profileId.source,

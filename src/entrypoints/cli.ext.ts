@@ -38,6 +38,19 @@ export async function handleExt(args: string[], tokenService?: BridgeTokenServic
     return 0;
   }
 
+  if (subCommand === "safety-reset") {
+    const { PlatformSafetyGovernor } = await import("../core/services/platform-safety-governor.js");
+    const pIdx = args.findIndex((a) => a === "-p" || a === "--platform");
+    const platform = pIdx !== -1 ? args[pIdx + 1] : undefined;
+    await new PlatformSafetyGovernor().reset(platform);
+    if (args.includes("--json")) {
+      console.log(JSON.stringify({ ok: true, command: "ext", data: { reset: platform ?? "all" }, error: null }, null, 2));
+    } else {
+      console.log(`✅ Cleared safety cooldown/restriction lock for: ${platform ?? "all platforms"}`);
+    }
+    return 0;
+  }
+
   if (subCommand === "status") {
     const json = args.includes("--json");
     const status = await fetchExtensionBridgeStatus();

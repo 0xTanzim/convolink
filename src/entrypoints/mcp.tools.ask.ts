@@ -10,6 +10,7 @@ import type { ExecuteToolOptions, McpToolExecutionResult } from "./mcp.tools.typ
 import { buildPlatformChoiceElicitation } from "../core/services/elicitation-contract.js";
 import { ConvoError } from "../core/errors/convo-error.js";
 import { loadAttachedFilesContext } from "./file-context.js";
+import { resolveDiscussTarget } from "../core/services/discuss-continuity.js";
 
 export function threadFrom(raw: unknown): ThreadTarget | undefined {
   if (typeof raw !== "string" || !raw.trim()) return undefined;
@@ -56,6 +57,10 @@ export async function handleAsk(
   const platform = typeof args.platform === "string" ? (args.platform as PlatformId) : undefined;
   const targetId = typeof args.targetId === "string" ? args.targetId : undefined;
   const files = Array.isArray(args.files) ? (args.files.filter((f): f is string => typeof f === "string")) : undefined;
+  const sessionName = typeof args.session === "string" && args.session.trim() ? args.session.trim() : "default";
+  const includeDiff = args.diff === true;
+  const cleanSlate = args.cleanSlate === true;
+  const cadence = args.cadence === "fast" || args.cadence === "human" ? args.cadence : undefined;
   const newChat = typeof args.newChat === "boolean" ? args.newChat : undefined;
   const openTab = typeof args.openTab === "boolean" ? args.openTab : undefined;
   const think = typeof args.think === "boolean" ? args.think : undefined;
@@ -65,8 +70,31 @@ export async function handleAsk(
   const mode = typeof args.mode === "string" ? (args.mode as ReasoningMode) : undefined;
 
   const attachedBlocks = files?.length ? loadAttachedFilesContext(files, workDir) : [];
+  if (includeDiff && workDir) {
+    const diffProc = Bun.spawnSync(["git", "diff", "HEAD"], { cwd: workDir });
+    if (diffProc.exitCode === 0) {
+      const rawDiff = diffProc.stdout.toString().trim();
+      if (rawDiff) attachedBlocks.unshift(`\`\`\`diff\n${rawDiff.slice(0, 48_000)}\n\`\`\``);
+    }
+  }
+
+  const svc = workDir
+    ? new DiscussionSessionService(new SessionPointerAdapter(), new ContextCompilerService(), new WorkspaceFileSinkAdapter())
+    : undefined;
+  const continuity = svc && workDir
+    ? await resolveDiscussTarget({
+        svc,
+        workDir,
+        sessionName,
+        requestedPlatform: platform,
+        isNew: Boolean(newChat),
+        cleanSlate,
+        prompt,
+      })
+    : undefined;
+
   const fullPrompt = PromptPacketBuilder.build({
-    prompt,
+    prompt: continuity?.enrichedPrompt ?? prompt,
     mode,
     attachedBlocks,
   });
@@ -78,22 +106,25 @@ export async function handleAsk(
     ...(tier !== undefined ? { tier } : {}),
   };
 
-  const thread = threadFrom(args.threadUrl);
+  const explicitThread = threadFrom(args.threadUrl);
+  const continuityThread = !explicitThread && continuity?.threadUrl ? threadFrom(continuity.threadUrl) : undefined;
+  const thread = explicitThread ?? continuityThread;
   const res = await orchestrator.ask({
     prompt: fullPrompt,
-    platform,
-    targetId,
-    newChat,
+    platform: platform ?? continuity?.platform,
+    targetId: targetId ?? continuity?.targetId,
+    newChat: Boolean(newChat) && !continuity?.targetId,
     openTab,
+    ...(cadence ? { cadence } : {}),
     toggles: Object.keys(toggles).length > 0 ? toggles : undefined,
     ...(thread ? { thread } : {}),
     ...(options?.onProgress ? { progress: options.onProgress } : {}),
   });
-  if (workDir) {
-    const svc = new DiscussionSessionService(new SessionPointerAdapter(), new ContextCompilerService(), new WorkspaceFileSinkAdapter());
+  if (svc && workDir) {
     await svc.recordExchange({
+      sessionName: continuity?.effectiveSessionName ?? sessionName,
       workDir,
-      platform: res.tab.platformId ?? platform ?? "deepseek",
+      platform: res.tab.platformId ?? platform ?? continuity?.platform ?? "deepseek",
       threadId: res.tab.threadId ?? res.tab.targetId,
       threadUrl: res.tab.url,
       targetId: res.tab.targetId,
@@ -102,7 +133,12 @@ export async function handleAsk(
       answer: res.turn.markdownContent,
       codeBlocks: res.turn.codeBlocks,
       turnHash: res.turn.contentHash,
-    }).catch(() => {});
+      riskLabels: res.riskLabels,
+      ...(res.truncated ? { truncated: true } : {}),
+      ...(continuity?.preservePrimaryActive ? { preserveActiveSession: true } : {}),
+    }).catch((err) => {
+      if (process.env.CONVOLINK_DEBUG === "1") process.stderr.write(`[mcp] recordExchange failed: ${String(err)}\n`);
+    });
   }
   return {
     text: res.turn.markdownContent,

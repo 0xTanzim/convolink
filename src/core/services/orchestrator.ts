@@ -12,6 +12,7 @@ import { ThreadExportService } from "./thread-export.service.js";
 import { runDoctorAudit } from "./doctor.service.js";
 import { ComparisonCoordinator } from "./comparison-coordinator.service.js";
 import { AskPipelineService } from "./ask-pipeline.service.js";
+import { PlatformSafetyGovernor } from "./platform-safety-governor.js";
 import { PlatformDriverNotFoundError, TabNotFoundError } from "../errors/bridge-errors.js";
 import type { AskOptions, AskResult, DiscoveredTab, DoctorReport, OrchestratorDependencies } from "./orchestrator.types.js";
 
@@ -28,6 +29,7 @@ export class SessionOrchestrator {
   private readonly threadStore?: ThreadStore;
   private tabManager: TabManagerService;
   private readonly comparisonCoordinator: ComparisonCoordinator;
+  private readonly safetyGovernor?: PlatformSafetyGovernor;
   private askPipeline: AskPipelineService;
 
   public constructor(deps: OrchestratorDependencies) {
@@ -39,6 +41,7 @@ export class SessionOrchestrator {
     this.fileSink = deps.fileSink;
     this.journalService = deps.journalService;
     this.threadStore = deps.threadStore;
+    this.safetyGovernor = deps.safetyGovernor ?? (process.env.NODE_ENV === "test" ? undefined : new PlatformSafetyGovernor());
     this.tabManager = deps.tabManager ?? new TabManagerService(this.browser, this.drivers, this.lockService, deps.journalService);
     this.comparisonCoordinator = deps.comparisonCoordinator ?? new ComparisonCoordinator(this, this.tabManager, this.fileSink);
     deps.comparisonCoordinator?.bindOrchestrator(this);
@@ -56,6 +59,7 @@ export class SessionOrchestrator {
       fileSink: this.fileSink,
       journalService: this.journalService,
       threadStore: this.threadStore,
+      safetyGovernor: this.safetyGovernor,
       listTabs: () => this.listTabs(),
     });
   }

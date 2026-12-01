@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { buildExtension, getProjectVersion } from "./build-extension.js";
+import { buildDist } from "./build-dist.js";
+import { buildNativeHost } from "./build-native.js";
 
 const ROOT_DIR = path.resolve(import.meta.dir, "..");
 const EXT_ROOT = path.join(ROOT_DIR, "extensions/convolink-companion");
@@ -33,6 +35,13 @@ export function syncPackageVersions(version: string): void {
     pkg.version = version;
     fs.writeFileSync(extPkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf-8");
   }
+
+  const cargoTomlPath = path.join(ROOT_DIR, "native/convo-host/Cargo.toml");
+  if (fs.existsSync(cargoTomlPath)) {
+    const cargoRaw = fs.readFileSync(cargoTomlPath, "utf-8");
+    const updated = cargoRaw.replace(/^version\s*=\s*"[^"]*"/m, `version = "${version}"`);
+    fs.writeFileSync(cargoTomlPath, updated, "utf-8");
+  }
 }
 
 export function formatReleaseNotes(version: string): string {
@@ -58,9 +67,26 @@ export async function runRelease(targetArg?: string, dryRun = false): Promise<vo
 
   // 1. Sync versions
   syncPackageVersions(targetVersion);
-  console.log(`✅ Synchronized package.json versions to ${targetVersion}`);
+  console.log(`✅ Synchronized package.json & Cargo.toml versions to ${targetVersion}`);
 
-  // 2. Build extension packages
+  // 2. Preflight typecheck, dist bundle, and native Rust host
+  const tc = Bun.spawnSync(["bun", "run", "typecheck"], { cwd: ROOT_DIR });
+  if (tc.exitCode !== 0) {
+    console.error("❌ Typecheck failed:", tc.stderr.toString());
+    process.exit(1);
+  }
+  const distRes = await buildDist();
+  if (!distRes.success) {
+    console.error("❌ Dist build failed:", distRes.error);
+    process.exit(1);
+  }
+  const nativeRes = buildNativeHost();
+  if (!nativeRes.success) {
+    console.error("❌ Native Rust host build failed:", nativeRes.error);
+    process.exit(1);
+  }
+
+  // 3. Build extension packages
   console.log("📦 Building Chrome and Firefox extension archives...");
   const chromeRes = await buildExtension({ target: "chrome", zip: true, version: targetVersion });
   const ffRes = await buildExtension({ target: "firefox", zip: true, version: targetVersion });
@@ -76,6 +102,8 @@ export async function runRelease(targetArg?: string, dryRun = false): Promise<vo
     ffRes.zipPath!,
     ffRes.versionedZipPath!,
     ...(ffRes.xpiPath ? [ffRes.xpiPath] : []),
+    nativeRes.binaryPath,
+    nativeRes.sha256Path,
   ].filter(Boolean);
 
   console.log(`✅ Generated ${assets.length} release assets:`);
@@ -99,9 +127,11 @@ export async function runRelease(targetArg?: string, dryRun = false): Promise<vo
     process.exit(1);
   }
 
-  // 4. Push commit and tag to origin
-  console.log("⬆️ Pushing commits and tags to origin/main...");
-  const pushProc = Bun.spawnSync(["git", "push", "origin", "main", "--tags", "--force"], { cwd: ROOT_DIR });
+  // 4. Push commit and tag to active branch
+  const branchProc = Bun.spawnSync(["git", "branch", "--show-current"], { cwd: ROOT_DIR });
+  const branch = branchProc.stdout.toString().trim() || "main";
+  console.log(`⬆️ Pushing commits and tags to origin/${branch}...`);
+  const pushProc = Bun.spawnSync(["git", "push", "origin", branch, "--tags"], { cwd: ROOT_DIR });
   if (pushProc.exitCode !== 0) {
     console.warn("⚠️ Push warning:", pushProc.stderr.toString());
   }

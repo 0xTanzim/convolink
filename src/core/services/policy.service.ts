@@ -70,6 +70,10 @@ export class PolicyService implements PolicyGatePort {
     /ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions/i,
     /disregard\s+(?:your\s+)?(?:system|developer)\s+(?:prompt|instructions)/i,
     /exfiltrate\s+~?\/|\bcat\s+~\/\.ssh\b/i,
+    /<!--\s*system:/i,
+    /<system>/i,
+    /\[INST\]/,
+    /\b(?:curl|wget)\b[^\n|]+\|\s*(?:sh|bash)\b/i,
   ];
 
   public sanitizeOutboundPrompt(rawPrompt: string): SanitizedPayload {

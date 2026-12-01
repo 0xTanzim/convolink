@@ -45,6 +45,11 @@ jobs:
       - name: Build extension packages for Chrome and Firefox
         run: bun run build:extension
 
+      - name: Build dist and verify npm tarball
+        run: |
+          bun run build:dist
+          npm pack --dry-run
+
       - name: Verify generated manifest version matches package.json
         run: |
           bun -e "
@@ -71,14 +76,54 @@ jobs:
           include-hidden-files: true
           retention-days: 14
 
-      - name: Publish GitHub Release (on tags or manual trigger)
+  build-native-hosts:
+    name: Build Rust convo-host (${{ matrix.os }})
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            asset: convo-host-linux-x64
+            bin: native/convo-host/target/release/convo-host
+          - os: macos-latest
+            asset: convo-host-darwin-arm64
+            bin: native/convo-host/target/release/convo-host
+          - os: windows-latest
+            asset: convo-host-win32-x64.exe
+            bin: native/convo-host/target/release/convo-host.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test & build Rust convo-host
+        run: |
+          cargo test --manifest-path native/convo-host/Cargo.toml
+          cargo build --release --manifest-path native/convo-host/Cargo.toml
+      - name: Stage artifact & sha256
+        shell: bash
+        run: |
+          mkdir -p out
+          cp "${{ matrix.bin }}" "out/${{ matrix.asset }}"
+          sha256sum "out/${{ matrix.asset }}" > "out/${{ matrix.asset }}.sha256" || shasum -a 256 "out/${{ matrix.asset }}" > "out/${{ matrix.asset }}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.asset }}
+          path: out/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-and-verify, build-native-hosts]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         with:
           name: "ConvoLink Companion ${{ github.ref_name }}"
           draft: false
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') }}
           generate_release_notes: true
-          files: |
-            extensions/convolink-companion/.output/*.zip
-            extensions/convolink-companion/.output/*.xpi
+          files: release-artifacts/*

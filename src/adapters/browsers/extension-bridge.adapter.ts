@@ -246,6 +246,7 @@ export class ExtensionBridgeAdapter implements BrowserPort {
       readonly prompt: string;
       readonly timeoutMs: number;
       readonly submitAckTimeoutMs?: number;
+      readonly cadence?: "human" | "fast";
       readonly prevTurnCount: number;
       readonly prevLastHash: string;
       readonly files?: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly base64: string }>;
@@ -297,6 +298,7 @@ export class ExtensionBridgeAdapter implements BrowserPort {
           platform: options.platform,
           prompt: options.prompt,
           timeoutMs: options.timeoutMs,
+          ...(options.cadence ? { cadence: options.cadence } : {}),
           prevTurnCount: options.prevTurnCount,
           prevLastHash: options.prevLastHash,
           ...(options.files ? { files: options.files } : {}),
@@ -329,6 +331,8 @@ export class ExtensionBridgeAdapter implements BrowserPort {
                 const allowed = new Set<import("../../core/errors/convo-error.js").ConvoErrorCode>([
                   "login-required",
                   "challenge-detected",
+                  "account-restricted",
+                  "rate-limited",
                   "session-busy",
                   "transport-disconnected",
                   "transport-timeout",

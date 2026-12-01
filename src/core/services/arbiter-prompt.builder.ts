@@ -49,9 +49,9 @@ export class ArbiterPromptBuilder {
     sections.push(
       `## Arbitration Mandate (Mode: ${modeLabel})`,
       "Perform a rigorous multi-perspective synthesis for the local coding agent:",
-      "1. **Consensus Claims:** Summarize findings and design choices agreed across models (preserve clickable source URLs).",
-      "2. **Asymmetric 1-of-N Insights:** Highlight critical risks, edge cases, or primary citations caught by only one model.",
-      "3. **Discrepancy & Hallucination Audit:** Flag conflicting assumptions, race conditions, unsupported claims, or stale API/version drift.",
+      "1. **Verified Consensus Claims:** Summarize findings and design choices agreed across models that align with attached repo/source context (preserve clickable source URLs).",
+      "2. **Asymmetric 1-of-N Insights & Minority Warnings:** Highlight critical risks, edge cases, or primary citations caught by only one model without averaging them away.",
+      "3. **Unverified Claims & Hallucination Audit `[NEEDS_LOCAL_VERIFY]`:** Flag conflicting assumptions, race conditions, unsupported claims, or unverified file paths/APIs requiring local verification.",
       "4. **Actionable Plan for Local Agent:** Provide concrete verification steps, invariants, and small targeted `// filepath:` patch hints (do NOT dump whole files).",
     );
 

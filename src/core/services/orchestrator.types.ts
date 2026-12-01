@@ -54,6 +54,7 @@ export interface AskOptions {
   readonly autoContinue?: boolean;
   readonly newChat?: boolean;
   readonly openTab?: boolean;
+  readonly cadence?: "human" | "fast";
   readonly progress?: ProgressPort;
   /** Fired once the prompt has left the composer, before generation is awaited. */
   readonly onSubmitted?: () => void;
@@ -70,6 +71,7 @@ export interface AskResult {
   readonly snippets?: readonly AdvisorySnippet[];
   readonly mermaidBlocks?: readonly string[];
   readonly canvasDocument?: CanvasDocument | null;
+  readonly truncated?: boolean;
 }
 
 export interface OrchestratorDependencies {
@@ -83,4 +85,5 @@ export interface OrchestratorDependencies {
   readonly threadStore?: ThreadStore;
   readonly tabManager?: TabManagerService;
   readonly comparisonCoordinator?: ComparisonCoordinator;
+  readonly safetyGovernor?: import("./platform-safety-governor.js").PlatformSafetyGovernor;
 }
