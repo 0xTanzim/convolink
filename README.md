@@ -93,8 +93,8 @@ Allows local agents to borrow upstream web capabilities—**extended thinking (D
 | **Living Architectural Context** | Direct access to 1-2 days of accumulated R&D, ADRs, rejected trade-offs, and masterplan specifications without manual copy-pasting. |
 | **Extended Thinking / Deep Reasoning** | Thorough, multi-step analysis of difficult concurrency race conditions, algorithmic bottlenecks, and formal invariants (`--think`). |
 | **Live Web Search Grounding** | Real-time web intelligence: latest library releases, breaking changes, deprecation notices, and official migration guides. |
-| **Multi-Model Consensus & Arbitration** | Cross-validates high-risk architectural decisions across Claude, ChatGPT, DeepSeek, and Gemini in parallel with Stage 2 Arbiter synthesis (`convo compare --arbitrate`). |
-| **Automated Code Artifact Extraction** | When the upstream architect outputs production files with `// filepath:`, ConvoLink writes them directly into your repo (`-w`). |
+| **Multi-Model Consensus & Arbitration** | Cross-validates high-risk architectural decisions across Claude, ChatGPT, DeepSeek, and Gemini in parallel with MARCH-style Stage 2 Arbiter synthesis (`convo compare --arbitrate`, preserving `[NEEDS_LOCAL_VERIFY]` & minority edge cases). |
+| **Read-Only Advisory Snippets & Citations** | Extracts structured `snippets[]` (`targetFile`, `targetExists`, `kind`, `code`) and unwrapped clickable `citations[]`—ConvoLink **never** auto-writes repo files, keeping local hands in full control. |
 
 ---
 
@@ -478,7 +478,7 @@ Run `convo init` once per project to inspect the live Auth Readiness Matrix acro
 convo init --json                          # inspect live extensions & authenticated platforms
 convo init --auto --json                   # auto-bind when unambiguous authenticated candidate exists
 convo use 1 --chatgpt 2                    # bind default #1, override chatgpt -> #2 (.convo/config.json v2)
-convo ext install-host                     # register Native Messaging host (convo-host) for auto-wake
+convo ext install-host                     # register cross-platform Rust Native Messaging host (convo-host)
 ```
 
 | Browser | Recommended transport | Profile behavior |
@@ -528,7 +528,7 @@ convo compare \
 
 ### 4. Search past decisions (`convo search`)
 
-Search through all past turns and code blocks captured in the local **SQLite FTS5 ledger**:
+Search through workspace sessions, thread bookmarks, and `.convo/CONTEXT.md` briefs:
 
 ```bash
 convo search "JWT refresh token rotation invariants" --limit 5
@@ -638,14 +638,11 @@ convo skill list
   - [Browser Guide (Firefox, Zen, Chrome, Brave, Edge)](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/browsers.md)
   - [Complete CLI Manual](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/cli.md)
   - [MCP Tools & Error Codes Schema](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md)
-  - [Artifact Directives Guide](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/directives.md)
+  - [Sticky Mentor Workflow & Compaction Hooks](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mentor-workflow.md)
 
-### 3. Use MCP elicitation when your client supports it
+### 3. Use CLI & MCP elicitation when ambiguous
 
-If the harness advertises `elicitation`, `convo_setup` with **no arguments** asks the user to
-pick a profile in a native modal, waits up to five minutes, writes `.convo/config.json` and
-returns `answeredBy: "elicitation"`. Clients without the capability (Claude Code, Codex
-today) receive the same choice as a `requiresUserSelection` text block — nothing hangs.
+When a project is unconfigured or multiple authenticated browsers/platforms are active, ConvoLink never guesses silently—it returns structured `elicitation` options (via `convo init --json`, `convo discuss --json`, or MCP `error.elicitation` / `tasks`) so your agent prompts you cleanly before binding `.convo/config.json` v2.
 
 ---
 
@@ -653,7 +650,7 @@ today) receive the same choice as a `requiresUserSelection` text block — nothi
 
 ## CLI and MCP tool reference
 
-ConvoLink provides both a complete **19-command CLI suite** for terminal workflows and an **11-tool cognitive MCP suite** optimized for autonomous agents:
+ConvoLink provides a **CLI-first command suite** for terminal workflows and a **Lean 3-Tool MCP (`2026-07-28`) suite** optimized for non-shell coding agents:
 
 ### CLI commands
 
@@ -661,38 +658,38 @@ ConvoLink provides both a complete **19-command CLI suite** for terminal workflo
 
 | # | Command | Primary Usage | Functional Purpose |
 | :- | :--- | :--- | :--- |
-| **1** | `doctor` | `convo doctor [--launch]` | Inspect CDP latency, open AI tabs, selector health, and host OS diagnostics. |
+| **1** | `doctor` | `convo doctor [--json]` | Inspect bridge latency, open AI tabs, workflow config, selector health, and host diagnostics. |
 | **2** | `list` | `convo list` | Discover and enumerate all active browser tabs on supported AI platforms. |
-| **3** | `ask` | `convo ask "<prompt>" [flags]` | Submit prompt to an AI tab, stream reply, and automatically extract code artifacts. |
-| **4** | `compare` | `convo compare "<prompt>" [flags]` | Broadcast task across multiple models in parallel with Stage 2 Arbiter consensus. |
-| **5** | `tab new` | `convo tab new <platform\|url>` | Spawn a clean background tab for an AI platform (e.g. `deepseek`) or URL. |
-| **6** | `tab close` | `convo tab close <targetId>` | Non-destructively terminate an idle tab without affecting the browser. |
+| **3** | `ask` | `convo ask "<prompt>" [--files] [--mode] [--tier]` | Submit prompt to an AI tab, stream reply, and return read-only `snippets[]` & `citations[]`. |
+| **4** | `compare` | `convo compare "<prompt>" [--search] [--arbitrate]` | Broadcast task across multiple models in parallel with MARCH-style Stage 2 Arbiter synthesis. |
+| **5** | `tab new` | `convo tab new <platform\|url>` | Spawn a clean background tab for an AI platform (e.g. `chatgpt`) or URL. |
+| **6** | `tab close` | `convo tab close <targetId>` | Non-destructively terminate an owned idle tab without affecting the browser. |
 | **7** | `back` | `convo back [targetId]` | Navigate active browser tab backward in browser session history. |
 | **8** | `undo` | `convo undo [targetId]` | Recover from an accidental chat reset by rolling back to previous checkpoint URL. |
 | **9** | `history` | `convo history [targetId]` | Inspect timestamped session checkpoints and thread navigation history. |
 | **10** | `resume` | `convo resume <threadId>` | Re-open a bookmarked thread URL from `.convo/session.json` / bookmarks in the browser. |
 | **11** | `export` | `convo export <threadId> [--format]` | Export live browser conversation as Markdown or structured JSON. |
 | **12** | `search` | `convo search <query> [--limit]` | Search thread bookmarks and `.convo/CONTEXT.md` briefs. |
-| **13** | `discuss` | `convo discuss "<prompt>" [--diff] [--files] [--review] [--stream]` | Primary sticky mentor thread updating `.convo/session.json` & `.convo/CONTEXT.md`. |
-| **14** | `context` | `convo context [--compact] [--json]` | Print distilled `<200`-token workspace invariants and active session pointer. |
-| **15** | `ext` | `convo ext <pair\|status\|install-host\|install-firefox>` | Manage Companion Extension v2, Native Messaging (`convo-host`), and Firefox Dev `.xpi`. |
+| **13** | `discuss` | `convo discuss "<prompt>" [--session] [--diff] [--files] [--stream]` | Sticky mentor thread with cross-tab handover, anti-amnesia grounding, and scoped `.convo/sessions/`. |
+| **14** | `context` | `convo context [--compact] [--if-active] [--session]` | Print distilled `<600`-token workspace invariants, `Last Goal`, and active thread pointers. |
+| **15** | `ext` | `convo ext <pair\|status\|reload\|safety-reset\|install-host\|install-firefox>` | Manage Companion Extension, hot-reload, safety cooldown reset, and cross-platform `convo-host`. |
 | **16** | `clean` | `convo clean` | Self-heal by terminating orphan ghost browser processes and stale mutex locks. |
 | **17** | `init / use` | `convo init [--auto] [--json]` · `convo use <idx>` | Inspect live Auth Readiness Matrix and bind workspace browser/platforms in 1 step. |
 | **18** | `skill` | `convo skill install --harness <name\|all> [--with-hooks]` | Install `SKILL.md` and compaction-recovery hooks across coding agent harnesses. |
-| **19** | `daemon` | `convo daemon [status\|start\|stop]` | Manage the background bridge daemon that owns port 9224. |
-| **+** | `mcp` | `convo mcp` | Launch Lean 3-Tool Model Context Protocol (`2025-11-25` / `2026-07-28`) stdio server. |
+| **19** | `daemon` | `convo daemon [status\|start\|stop\|restart]` | Manage the background bridge daemon that owns port 9224. |
+| **+** | `mcp` | `convo mcp` | Launch Lean 3-Tool Model Context Protocol (`2026-07-28`, `Tasks` + `oneOf` schemas) stdio server. |
 
 ---
 
 ### Lean 3-Tool MCP Server
 
-*Detailed Reference: [MCP Reference](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md) · Supports `server/discover` (`2026-07-28`), `outputSchema`, and `convo://context/compact` resources.*
+*Detailed Reference: [MCP Reference](https://github.com/0xTanzim/convolink/blob/main/skills/convolink/references/mcp.md) · Supports `server/discover` (`2026-07-28`), `io.modelcontextprotocol/tasks` (`tasks/get`, `tasks/cancel`), `oneOf` `outputSchema`, and `convo://context/compact` resources.*
 
 | Tool | Autonomous Agent Role | Key Parameters |
 |:---|:---|:---|
-| `convo_ask` | Validate, debug, or query a live web AI tab, update `.convo/CONTEXT.md`, and extract code artifacts (`// filepath:`). | `prompt`, `platform?`, `targetId?`, `threadUrl?`, `writeFiles?`, `outDir?`, `newChat?`, `openTab?`, `think?`, `search?`, `workspaceRoot?` |
-| `convo_compare` | Multi-model consensus: broadcast across models in parallel (including per-platform split routing) with Stage 2 Arbiter synthesis. | `prompt`, `platforms?`, `arbitrate?`, `arbiter?`, `threads?`, `continue?`, `workspaceRoot?` |
-| `convo_context` | Read-only lookup: distilled `.convo/CONTEXT.md` brief (`context`), open AI tabs (`tabs`), bookmark search (`search`), live thread export (`export`), or config (`status`). | `action?`, `query?`, `threadId?`, `format?`, `compact?`, `workspaceRoot?` |
+| `convo_ask` | Sticky mentor discussion & code review with cross-tab continuity, `.convo/CONTEXT.md` sync, and read-only `snippets[]` (`targetExists`). | `prompt`, `platform?`, `targetId?`, `threadUrl?`, `files?`, `session?`, `diff?`, `cleanSlate?`, `cadence?`, `mode?`, `think?`, `search?`, `deepResearch?`, `tier?`, `async?`, `newChat?`, `openTab?`, `workspaceRoot?` |
+| `convo_compare` | Multi-model consensus: broadcast across models in parallel (including per-platform split routing) with MARCH-style Stage 2 Arbiter synthesis. | `prompt`, `platforms?`, `arbitrate?`, `arbiter?`, `mode?`, `think?`, `search?`, `deepResearch?`, `tier?`, `async?`, `threads?`, `continue?`, `workspaceRoot?` |
+| `convo_context` | Read-only lookup: distilled `.convo/CONTEXT.md` brief (`context`), open AI tabs (`tabs`), bookmark search (`search`), live thread export (`export`), or config (`status`). | `action?`, `session?`, `query?`, `threadId?`, `format?`, `compact?`, `workspaceRoot?` |
 
 ---
 
@@ -711,22 +708,27 @@ If you are an AI agent, indexing bot, or automated crawler reading this reposito
 
 ## Architecture and operational safety
 
-- 🎯 **Zero Window-Focus Theft:** Operates silently in the background via CDP lifecycle commands (`Page.setWebLifecycleState: active`). Your typing focus is never interrupted.
-- 🔒 **PID-Aware `tmpfs` Mutex Locking:** Prevents prompt collisions across concurrent processes using lock files in `$XDG_RUNTIME_DIR/convolink/`. Dead process locks are automatically reclaimed.
-- 🛡️ **Outbound Secret Scrubbing:** Automatically scrubs API keys (`sk-...`, `ghp_...`, AWS secrets, `.env` pairs) to `[REDACTED_SECRET]` before transmission.
+- 🎯 **Debugger-Free MV3 Keep-Alive (`wakeMode: "none"` default):** Operates silently in background tabs via `autoDiscardable: false` and `MutationObserver` without attaching `chrome.debugger` or stealing OS focus.
+- 🚦 **Account Safety Governor & Human Cadence:** Enforces randomized triangular human pauses (`cadence: "human"`), idle-tab adoption (`adoptIdleHome`), per-origin turn/thread cooldowns, and instant non-retryable lockouts on `challenge-detected`, `rate-limited`, or `account-restricted` banners.
+- 🧠 **Anti-Hallucination Grounding & Context Quarantine:** Annotates snippet `targetExists` paths, quarantines `truncated` or `potential_prompt_injection` responses out of `.convo/CONTEXT.md`, and prefers DOM-verified `citations[]`.
+- 🔒 **PID-Aware `tmpfs` Mutex Locking:** Prevents prompt collisions across concurrent processes using lock files in `$XDG_RUNTIME_DIR/convolink/` with heartbeat lease renewal for long-running turns.
+- 🛡️ **Outbound Secret Scrubbing:** Automatically scrubs API keys (`sk-...`, `ghp_...`, AWS secrets, JWTs, `.env` pairs) to `[REDACTED_SECRET]` before transmission.
 - 🚪 **Safe Browser Detach:** ConvoLink **never** calls `browser.close()`. It disconnects cleanly, keeping your everyday tabs and logins intact.
-- 🏛️ **Hexagonal Pure Domain Kernel:** `src/core/` contains **0 browser or network imports**, ensuring 100% testability with sub-millisecond in-memory doubles.
+- 🏛️ **Hexagonal Pure Domain Kernel:** `src/core/` contains **0 browser or network imports** (`<= 200` LOC per file), ensuring 100% testability with sub-millisecond in-memory doubles.
 
 ---
 
 ## Development and verification
 
-Run the test suite, strict TypeScript check, and distribution build with:
+Run the test suite, strict TypeScript check, Rust host tests, AX eval gates, and release bundle build with:
 
 ```bash
 bun test
 bun run typecheck
-bun run build
+bun run release:prepare
+bun run build:extension
+cargo test --manifest-path native/convo-host/Cargo.toml
+bun run evals/ax/run-ax-eval.ts --smoke
 ```
 
 ---
